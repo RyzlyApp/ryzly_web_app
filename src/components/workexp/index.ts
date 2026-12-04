@@ -7,6 +7,8 @@ export { default as WorkplacePillars } from "./WorkplacePillars";
 export { default as PricingSection } from "./PricingSection";
 export { default as WorkExpFAQs } from "./WorkExpFAQs";
 export { default as EnrollModal } from "./EnrollModal";
+export * from "./experience-access";
+export * from "./track-detail";
 
 export * from "./types";
 export * from "./data";

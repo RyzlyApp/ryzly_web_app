@@ -1,11 +1,11 @@
 "use client";
 import Link from "next/link";
 import Image from "next/image";
-import { RiBriefcaseLine, RiSearchLine, RiVipDiamondLine } from "react-icons/ri";
+import { RiSearchLine, RiVipDiamondLine } from "react-icons/ri";
 
 import { CustomSearch } from "../custom";
 import { useAtom, useSetAtom } from "jotai";
-import { useEffect } from "react";
+import { Suspense, useEffect } from "react";
 import { userActionsAtom, userAtom } from "@/helper/atom/user";
 import CreateChallengeBtn from "../dashboard/createChallengeBtn";
 import { usePathname, useRouter } from "next/navigation";
@@ -15,6 +15,8 @@ import { IoChevronBack } from "react-icons/io5";
 import NotificationIcon from "@/modules/notifications/ui/notificationIcon";
 import CreateCommunitieBtn from "../communities/createCommunityBtn";
 import CommunityDetailsNavbar from "../communities/communityDetailsNavbar";
+import useExperienceFlow from "@/hook/useExperienceFlow";
+import { ExperienceAccessModal } from "../workexp";
 
 export default function Navbar() {
     const [userState] = useAtom(userAtom);
@@ -81,19 +83,6 @@ export default function Navbar() {
                             </div>
                         )}
                         <div className=" flex gap-3 sm:gap-4 items-center ">
-                            {/* <Link
-                                href="/workexp"
-                                title="Work Experience"
-                                className={`h-[36px] px-3 sm:px-4 rounded-full flex items-center gap-1.5 text-xs sm:text-sm font-semibold transition-all duration-200 ${pathname === "/workexp"
-                                        ? "bg-[#5160E7] text-white shadow-sm"
-                                        : "bg-gray-100 text-gray-700 hover:bg-[#EEF0FF] hover:text-[#5160E7] border border-gray-200/60"
-                                    }`}
-                            >
-                                <RiBriefcaseLine size={"16px"} className="shrink-0" />
-                                <span className="hidden sm:inline whitespace-nowrap">
-                                    Work Experience
-                                </span>
-                            </Link> */}
 
                             {pathname === "/workexp" && (
                                 <Link
@@ -152,6 +141,10 @@ export default function Navbar() {
             )}
             {/* ✅ Communities Navbar - shown for /dashboard/communities/:id */}
             {isCommunityDetailsPage && <CommunityDetailsNavbar />}
+
+            <Suspense fallback={null}>
+                <ExperienceAccessModal />
+            </Suspense>
         </>
     );
 }

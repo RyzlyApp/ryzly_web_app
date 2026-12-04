@@ -1,22 +1,15 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
-import { Button, Avatar } from "@heroui/react";
+import { Button, Avatar, Chip, Skeleton, Tabs, Tab } from "@heroui/react";
 import {
   RiArrowLeftLine,
   RiBuilding4Line,
   RiBriefcaseLine,
-  RiUser3Line,
   RiBarChart2Line,
-  RiBrushLine,
-  RiCompass3Line,
-  RiFileTextLine,
-  RiComputerLine,
-  RiFolderLine,
-  RiUserSmileLine,
   RiGiftLine,
   RiCheckLine,
   RiRadioButtonLine,
@@ -26,7 +19,29 @@ import {
   RiLightbulbLine,
   RiMacbookLine,
   RiArrowRightLine,
+  RiUserLine,
+  RiBarChartBoxLine,
+  RiBriefcase4Line,
+  RiCursorLine,
+  RiFileTextLine,
 } from "react-icons/ri";
+import { FiCalendar, FiCheck } from "react-icons/fi";
+import {
+  createTrackDetail,
+  getTrackDetail,
+} from "@/components/workexp/track-detail/trackData";
+import {
+  useSingleWorkExperience,
+  useSignedUrl,
+} from "@/hook/useWorkExperience";
+
+const STAGE_ICONS = [
+  RiUserLine,
+  RiBarChartBoxLine,
+  RiBriefcase4Line,
+  RiCursorLine,
+  RiFileTextLine,
+];
 
 export interface WorkExperienceOnboardingFlowProps {
   workexperienceId: string;
@@ -39,9 +54,6 @@ export type OnboardingStep = "intro" | "level" | "welcome" | "manager" | "workpl
 
 export default function WorkExperienceOnboardingFlow({
   workexperienceId = "product-design",
-  programTitle = "Product Design Work Experience",
-  programDescription = "Gain real product design experience by working on practical tasks, getting feedback from a manager, and building work you can add to your portfolio.",
-  companiesCount = 2,
 }: WorkExperienceOnboardingFlowProps) {
   const router = useRouter();
   const pathname = usePathname();
@@ -61,6 +73,75 @@ export default function WorkExperienceOnboardingFlow({
 
   // Destination workspace route
   const workspaceUrl = `/dashboard/workexperience/${workexperienceId}`;
+
+  // Fetch live work experience by ID
+  const isObjectId = /^[a-f\d]{24}$/i.test(workexperienceId || "");
+  const { data: experienceData, isLoading: isExperienceLoading } =
+    useSingleWorkExperience(isObjectId ? workexperienceId : undefined);
+
+  const trackDetail = createTrackDetail(
+    experienceData || getTrackDetail(workexperienceId)
+  );
+
+  // Fetch signed URL for cover image
+  const coverKey = experienceData?.coverImage || trackDetail.coverImage;
+  const { data: signedCoverUrl } = useSignedUrl(coverKey);
+  const heroImageSrc = signedCoverUrl || trackDetail.heroImage;
+
+  const [activeSectionTab, setActiveSectionTab] = useState<string>("intro-who-is-this-for");
+
+  const gainItems = [
+    trackDetail.whatTalents
+      ? {
+          title: "Practical experience",
+          description: trackDetail.whatTalents,
+        }
+      : null,
+    trackDetail.level?.beginnerEnabled !== false && trackDetail.level?.beginnerGains
+      ? {
+          title: trackDetail.level.beginnerName || "Starter",
+          description: trackDetail.level.beginnerGains,
+        }
+      : null,
+    trackDetail.level?.advancedEnabled && trackDetail.level?.advancedGains
+      ? {
+          title: trackDetail.level.advancedName || "Advanced",
+          description: trackDetail.level.advancedGains,
+        }
+      : null,
+    trackDetail.company?.name && trackDetail.company?.description
+      ? {
+          title: `About ${trackDetail.company.name}`,
+          description: trackDetail.company.description,
+        }
+      : null,
+  ].filter(Boolean) as { title: string; description: string }[];
+
+  const visibleSectionTabs = [
+    trackDetail.whoIsFor
+      ? { id: "intro-who-is-this-for", label: "Who is this for" }
+      : null,
+    trackDetail.stages && trackDetail.stages.length > 0
+      ? { id: "intro-what-you-will-work-on", label: "What you will work on" }
+      : null,
+    gainItems.length > 0
+      ? { id: "intro-what-youll-gain", label: "What you'll gain" }
+      : null,
+    trackDetail.careers && trackDetail.careers.length > 0
+      ? { id: "intro-careers", label: "Careers" }
+      : null,
+    trackDetail.skills && trackDetail.skills.length > 0
+      ? { id: "intro-skills", label: "Skills" }
+      : null,
+  ].filter(Boolean) as { id: string; label: string }[];
+
+  const scrollToSection = (sectionId: string) => {
+    setActiveSectionTab(sectionId);
+    const elem = document.getElementById(sectionId);
+    if (elem) {
+      elem.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
 
   // Helper to transition steps and append step to the URL searchParams
   const navigateToStep = (step: OnboardingStep, level?: "beginner" | "advanced") => {
@@ -157,187 +238,279 @@ export default function WorkExperienceOnboardingFlow({
       </div>
 
       {/* ========================================================================= */}
-      {/* STEP 0: INITIAL PAGE / PROGRAM INTRO (media_1794246755662_0f888224.jpg) */}
+      {/* STEP 0: INITIAL PAGE / PROGRAM INTRO (media_1795043060663_8e02938d.png)   */}
       {/* ========================================================================= */}
       {currentStep === "intro" && (
-        <div className="w-full flex flex-col gap-8 pt-2">
-          {/* Header Title & Subtitle */}
-          <div className="flex flex-col gap-2 max-w-3xl">
-            <h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-[#1D1348] tracking-tight">
-              {programTitle}
-            </h1>
-            <p className="text-sm sm:text-base text-[#475467] leading-relaxed">
-              {programDescription}
-            </p>
+        isExperienceLoading && !experienceData && isObjectId ? (
+          <div className="w-full flex flex-col gap-10 pt-4">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+              <div className="lg:col-span-7 flex flex-col gap-4">
+                <Skeleton className="h-10 w-3/4 rounded-xl" />
+                <Skeleton className="h-4 w-full rounded-lg" />
+                <Skeleton className="h-4 w-5/6 rounded-lg" />
+                <Skeleton className="h-12 w-56 rounded-full mt-3" />
+              </div>
+              <div className="lg:col-span-5">
+                <Skeleton className="w-full h-[250px] sm:h-[310px] rounded-3xl" />
+              </div>
+            </div>
+            <Skeleton className="h-10 w-full max-w-xl rounded-lg" />
+            <Skeleton className="h-32 w-full rounded-2xl" />
+            <Skeleton className="h-44 w-full max-w-2xl rounded-2xl" />
+          </div>
+        ) : (
+        <div className="w-full flex flex-col gap-12 pt-4">
+          {/* Top Hero Block */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+            {/* Left Info */}
+            <div className="lg:col-span-7 flex flex-col items-start">
+              <h1 className="text-3xl sm:text-4xl lg:text-[42px] font-extrabold text-[#1D1348] tracking-tight leading-[1.15]">
+                {trackDetail.title}
+              </h1>
 
-            {/* Badges */}
-            <div className="flex flex-wrap items-center gap-4 pt-2 text-xs sm:text-sm font-semibold text-[#1D1348]">
-              <div className="flex items-center gap-1.5">
-                <RiBuilding4Line size={17} className="text-[#64748B]" />
-                <span>{companiesCount} companies</span>
+              <p className="mt-4 text-sm sm:text-base text-[#475467] leading-relaxed max-w-xl font-normal">
+                {trackDetail.description}
+              </p>
+
+              {/* Badges Row */}
+              <div className="flex flex-wrap items-center gap-4 sm:gap-6 mt-6 text-xs sm:text-sm font-semibold text-[#101828]">
+                {trackDetail.company?.name && (
+                  <div className="flex items-center gap-1.5">
+                    <RiBuilding4Line size={16} className="text-[#475467]" />
+                    <span>{trackDetail.company.name}</span>
+                  </div>
+                )}
+                <div className="flex items-center gap-1.5">
+                  <FiCalendar size={15} className="text-[#475467]" />
+                  <span>{trackDetail.durationText || trackDetail.duration}</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <RiBriefcaseLine size={16} className="text-[#475467]" />
+                  <span>{trackDetail.industry?.name || "Work on real tasks"}</span>
+                </div>
               </div>
-              <div className="flex items-center gap-1.5">
-                <RiBriefcaseLine size={17} className="text-[#64748B]" />
-                <span>Work on real tasks</span>
-              </div>
+
+              {/* Primary Action Button */}
+              <Button
+                type="button"
+                color="primary"
+                size="lg"
+                radius="full"
+                onPress={() => navigateToStep("level")}
+                className="mt-7 px-8 py-3 bg-[#5160E7] hover:bg-[#4352D9] text-white font-semibold text-sm sm:text-base shadow-[0_8px_25px_rgba(81,96,231,0.3)] transition-all duration-200"
+              >
+                {trackDetail.buttonLabel}
+              </Button>
+            </div>
+
+            {/* Right Hero Image */}
+            <div className="lg:col-span-5 relative w-full h-[250px] sm:h-[310px] rounded-3xl overflow-hidden shadow-sm border border-gray-100">
+              <Image
+                src={heroImageSrc}
+                alt={trackDetail.title}
+                fill
+                priority
+                className="object-cover"
+              />
             </div>
           </div>
 
-          {/* 2-Column Content Grid */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start pt-2">
-            {/* Left Column: What you'll work on */}
-            <div className="flex flex-col gap-4">
-              <div>
-                <h3 className="text-base sm:text-lg font-bold text-[#1D1348]">
-                  What you&apos;ll work on
-                </h3>
-                <p className="text-xs sm:text-sm text-[#475467] mt-1 leading-relaxed">
-                  Take on real-world product design tasks similar to what happens in a real company, including:
-                </p>
-              </div>
-
-              <div className="flex flex-col gap-3 pt-1">
-                {/* 1 */}
-                <div className="flex items-center gap-3.5 bg-white border border-gray-100 rounded-2xl p-3.5 shadow-xs">
-                  <div className="w-9 h-9 rounded-xl bg-[#F2F4FF] text-[#5160E7] flex items-center justify-center shrink-0">
-                    <RiUser3Line size={18} />
-                  </div>
-                  <span className="text-xs sm:text-sm font-semibold text-[#1D1348]">
-                    Understand users and their problems
-                  </span>
-                </div>
-
-                {/* 2 */}
-                <div className="flex items-center gap-3.5 bg-white border border-gray-100 rounded-2xl p-3.5 shadow-xs">
-                  <div className="w-9 h-9 rounded-xl bg-[#F2F4FF] text-[#5160E7] flex items-center justify-center shrink-0">
-                    <RiBarChart2Line size={18} />
-                  </div>
-                  <span className="text-xs sm:text-sm font-semibold text-[#1D1348]">
-                    Research and analyse opportunities
-                  </span>
-                </div>
-
-                {/* 3 */}
-                <div className="flex items-center gap-3.5 bg-white border border-gray-100 rounded-2xl p-3.5 shadow-xs">
-                  <div className="w-9 h-9 rounded-xl bg-[#F2F4FF] text-[#5160E7] flex items-center justify-center shrink-0">
-                    <RiBrushLine size={18} />
-                  </div>
-                  <span className="text-xs sm:text-sm font-semibold text-[#1D1348]">
-                    Develop and design solutions
-                  </span>
-                </div>
-
-                {/* 4 */}
-                <div className="flex items-center gap-3.5 bg-white border border-gray-100 rounded-2xl p-3.5 shadow-xs">
-                  <div className="w-9 h-9 rounded-xl bg-[#F2F4FF] text-[#5160E7] flex items-center justify-center shrink-0">
-                    <RiCompass3Line size={18} />
-                  </div>
-                  <span className="text-xs sm:text-sm font-semibold text-[#1D1348]">
-                    Test and improve your designs
-                  </span>
-                </div>
-
-                {/* 5 */}
-                <div className="flex items-center gap-3.5 bg-white border border-gray-100 rounded-2xl p-3.5 shadow-xs">
-                  <div className="w-9 h-9 rounded-xl bg-[#F2F4FF] text-[#5160E7] flex items-center justify-center shrink-0">
-                    <RiFileTextLine size={18} />
-                  </div>
-                  <span className="text-xs sm:text-sm font-semibold text-[#1D1348]">
-                    Present and document your work
-                  </span>
-                </div>
-              </div>
+          {/* Section Navigation Tabs */}
+          {visibleSectionTabs.length > 0 && (
+            <div className="border-b border-gray-200 overflow-x-auto scrollbar-hide -mx-4 px-4 sm:mx-0 sm:px-0">
+              <Tabs
+                aria-label="Program section navigation"
+                selectedKey={
+                  visibleSectionTabs.some((t) => t.id === activeSectionTab)
+                    ? activeSectionTab
+                    : visibleSectionTabs[0].id
+                }
+                onSelectionChange={(key) => scrollToSection(String(key))}
+                variant="underlined"
+                color="primary"
+                classNames={{
+                  base: "w-full overflow-x-auto scrollbar-hide",
+                  tabList:
+                    "flex items-center gap-6 sm:gap-10 w-full min-w-max p-0 border-b-0 overflow-x-auto scrollbar-hide",
+                  cursor: "w-full bg-[#5160E7] h-0.5",
+                  tab: "max-w-fit px-0 pb-3 h-auto text-xs sm:text-sm font-medium text-[#3A3A3C] data-[selected=true]:text-[#5160E7] data-[selected=true]:font-semibold whitespace-nowrap shrink-0",
+                  tabContent:
+                    "group-data-[selected=true]:text-[#5160E7] text-[#3A3A3C] whitespace-nowrap",
+                }}
+              >
+                {visibleSectionTabs.map((tab) => (
+                  <Tab key={tab.id} id={tab.id} title={tab.label} />
+                ))}
+              </Tabs>
             </div>
+          )}
 
-            {/* Right Column: What you'll gain */}
-            <div className="flex flex-col gap-6">
-              <div className="flex flex-col gap-4">
-                <h3 className="text-base sm:text-lg font-bold text-[#1D1348]">
-                  What you&apos;ll gain
-                </h3>
-
-                {/* 3 Benefit Cards in Grid */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                  {/* Practical experience */}
-                  <div className="bg-white rounded-2xl border border-gray-100 p-4 shadow-xs flex flex-col gap-2.5">
-                    <div className="w-8 h-8 rounded-lg bg-[#F2F4FF] text-[#5160E7] flex items-center justify-center shrink-0">
-                      <RiComputerLine size={17} />
-                    </div>
-                    <div className="flex flex-col gap-1">
-                      <h4 className="text-xs sm:text-sm font-bold text-[#1D1348]">
-                        Practical experience
-                      </h4>
-                      <p className="text-[11px] sm:text-xs text-[#475467] leading-relaxed">
-                        Work on structured tasks that build real product design skills.
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Portfolio-ready work */}
-                  <div className="bg-white rounded-2xl border border-gray-100 p-4 shadow-xs flex flex-col gap-2.5">
-                    <div className="w-8 h-8 rounded-lg bg-[#FFFBEB] text-[#F59E0B] flex items-center justify-center shrink-0">
-                      <RiFolderLine size={17} />
-                    </div>
-                    <div className="flex flex-col gap-1">
-                      <h4 className="text-xs sm:text-sm font-bold text-[#1D1348]">
-                        Portfolio-ready work
-                      </h4>
-                      <p className="text-[11px] sm:text-xs text-[#475467] leading-relaxed">
-                        Create work you can showcase to employers or clients.
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Manager feedback */}
-                  <div className="bg-white rounded-2xl border border-gray-100 p-4 shadow-xs flex flex-col gap-2.5">
-                    <div className="w-8 h-8 rounded-lg bg-[#E8FAF0] text-[#10B981] flex items-center justify-center shrink-0">
-                      <RiUserSmileLine size={17} />
-                    </div>
-                    <div className="flex flex-col gap-1">
-                      <h4 className="text-xs sm:text-sm font-bold text-[#1D1348]">
-                        Manager feedback
-                      </h4>
-                      <p className="text-[11px] sm:text-xs text-[#475467] leading-relaxed">
-                        Get guidance and constructive feedback as you work.
-                      </p>
-                    </div>
-                  </div>
-                </div>
+          {/* 1. Who Is This For? */}
+          {trackDetail.whoIsFor && (
+            <section id="intro-who-is-this-for" className="flex flex-col gap-1.5 scroll-mt-24">
+              <h2 className="text-xl sm:text-2xl font-bold text-[#1D1348]">
+                Who Is This For?
+              </h2>
+              <p className="text-xs sm:text-sm text-[#475467]">
+                This work experience is for people who want to build real, practical experience in{" "}
+                {trackDetail.name.toLowerCase()}.
+              </p>
+              <div className="mt-3 p-6 rounded-2xl bg-[#F2F4FF] border border-[#EEF0FF] text-[#475467] text-sm sm:text-[15px] leading-relaxed">
+                {trackDetail.whoIsFor}
               </div>
+            </section>
+          )}
 
-              {/* Free Trial Callout Banner */}
-              <div className="bg-[#F8F9FF] border border-[#5160E7]/30 rounded-2xl p-5 flex flex-col gap-1.5">
-                <h4 className="text-sm font-bold text-[#1D1348]">
-                  Try your first two tasks for free
-                </h4>
-                <p className="text-xs sm:text-sm text-[#475467] leading-relaxed">
-                  Start the experience, complete two real tasks, and see if it&apos;s the right fit for you before you decide to continue.
-                </p>
+          {/* 2. What You'll Work On */}
+          {trackDetail.stages && trackDetail.stages.length > 0 && (
+            <section id="intro-what-you-will-work-on" className="flex flex-col gap-1.5 scroll-mt-24">
+              <h2 className="text-xl sm:text-2xl font-bold text-[#1D1348]">
+                What You&apos;ll Work On
+              </h2>
+              <p className="text-xs sm:text-sm text-[#475467]">
+                Take on real-world {trackDetail.name.toLowerCase()} tasks similar to what happens in a product team.
+              </p>
+
+              <div className="flex flex-col gap-4 mt-4 max-w-2xl">
+                {trackDetail.stages.map((stage, idx) => {
+                  const StageIcon = STAGE_ICONS[idx % STAGE_ICONS.length];
+                  return (
+                    <div
+                      key={stage._id || idx}
+                      className="flex items-start gap-4 py-1"
+                    >
+                      <div className="w-11 h-11 rounded-xl bg-white border border-[#EEF0FF] shadow-[0_1px_4px_rgba(81,96,231,0.08)] text-[#5160E7] flex items-center justify-center shrink-0">
+                        <StageIcon size={20} />
+                      </div>
+                      <div className="flex flex-col gap-0.5 pt-0.5 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-sm sm:text-[15px] font-bold text-[#101828]">
+                            {stage.title}
+                          </h3>
+                          <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#F2F4FF] text-[#5160E7]">
+                            {stage.duration} {stage.duration === 1 ? "week" : "weeks"}
+                          </span>
+                        </div>
+                        {stage.description && (
+                          <p className="text-xs sm:text-sm text-[#475467] leading-relaxed">
+                            {stage.description}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
+            </section>
+          )}
 
-              {/* Bottom Action Buttons: Continue AND Proceed */}
-              <div className="flex items-center justify-end gap-3 pt-4">
-                {/* Continue button: Navigates straight to /dashboard/workexperience/[workexperienceId] */}
-                <Button
-                  as={Link}
-                  href={workspaceUrl}
-                  variant="bordered"
-                  className="border border-[#ECEBF0] bg-white hover:bg-gray-50 text-[#1D1348] font-semibold text-xs sm:text-sm rounded-full px-6 py-2.5 shadow-xs transition-colors h-auto min-h-[42px]"
-                >
-                  Continue
-                </Button>
+          {/* 3. What You'll Gain */}
+          {gainItems.length > 0 && (
+            <section id="intro-what-youll-gain" className="flex flex-col gap-1.5 scroll-mt-24">
+              <h2 className="text-xl sm:text-2xl font-bold text-[#1D1348]">
+                What You&apos;ll Gain
+              </h2>
+              <p className="text-xs sm:text-sm text-[#475467]">
+                More than just tasks — you&apos;ll leave with real outcomes that move your career forward.
+              </p>
 
-                {/* Proceed button: Advances to Onboarding Step 1 */}
-                <Button
-                  onPress={() => navigateToStep("level")}
-                  className="bg-[#5160E7] hover:bg-[#5160E7]/90 text-white font-semibold text-xs sm:text-sm rounded-full px-7 py-2.5 shadow-xs transition-colors h-auto min-h-[42px]"
-                >
-                  Proceed
-                </Button>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 mt-4">
+                {gainItems.map((item, idx) => (
+                  <div key={idx} className="flex flex-col gap-1.5">
+                    <h3 className="text-sm sm:text-base font-bold text-[#101828]">
+                      {item.title}
+                    </h3>
+                    <p className="text-xs sm:text-sm text-[#475467] leading-relaxed">
+                      {item.description}
+                    </p>
+                  </div>
+                ))}
               </div>
-            </div>
+            </section>
+          )}
+
+          {/* 4. Career Opportunities */}
+          {trackDetail.careers && trackDetail.careers.length > 0 && (
+            <section id="intro-careers" className="flex flex-col gap-1.5 scroll-mt-24">
+              <h2 className="text-xl sm:text-2xl font-bold text-[#1D1348]">
+                Career Opportunities
+              </h2>
+              <p className="text-xs sm:text-sm text-[#475467]">
+                Build the skills and experience for roles such as:
+              </p>
+
+              <div className="flex flex-wrap items-center gap-3 mt-3">
+                {trackDetail.careers.map((career, idx) => (
+                  <Chip
+                    key={`${career}-${idx}`}
+                    variant="bordered"
+                    radius="full"
+                    startContent={
+                      <span className="w-2 h-2 rounded-full bg-[#5160E7] inline-block ml-1.5" />
+                    }
+                    classNames={{
+                      base: "px-3.5 py-4 border border-[#ECEBF0] bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04)] text-[#101828]",
+                      content: "text-xs sm:text-sm font-semibold pl-1.5 capitalize",
+                    }}
+                  >
+                    {career}
+                  </Chip>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* 5. Skills You'll Build */}
+          {trackDetail.skills && trackDetail.skills.length > 0 && (
+            <section id="intro-skills" className="flex flex-col gap-1.5 scroll-mt-24">
+              <h2 className="text-xl sm:text-2xl font-bold text-[#1D1348]">
+                Skills You&apos;ll Build
+              </h2>
+              <p className="text-xs sm:text-sm text-[#475467]">
+                Build job-ready {trackDetail.name.toLowerCase()} skills through hands-on practice.
+              </p>
+
+              <div className="flex flex-wrap items-center gap-3 mt-3">
+                {trackDetail.skills.map((skill, idx) => (
+                  <Chip
+                    key={`${skill}-${idx}`}
+                    variant="bordered"
+                    radius="full"
+                    startContent={
+                      <FiCheck size={14} className="text-[#5160E7] ml-1.5" />
+                    }
+                    classNames={{
+                      base: "px-3.5 py-4 border border-[#101828]/70 bg-white text-[#101828]",
+                      content: "text-xs sm:text-sm font-medium pl-1.5 capitalize",
+                    }}
+                  >
+                    {skill}
+                  </Chip>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Bottom Navigation Buttons */}
+          <div className="flex items-center justify-end gap-3 pt-6 border-t border-gray-100">
+            <Button
+              as={Link}
+              href={workspaceUrl}
+              variant="bordered"
+              className="border border-[#ECEBF0] bg-white hover:bg-gray-50 text-[#1D1348] font-semibold text-xs sm:text-sm rounded-full px-6 py-2.5 shadow-xs transition-colors h-auto min-h-[42px]"
+            >
+              Continue
+            </Button>
+
+            <Button
+              onPress={() => navigateToStep("level")}
+              className="bg-[#5160E7] hover:bg-[#5160E7]/90 text-white font-semibold text-xs sm:text-sm rounded-full px-7 py-2.5 shadow-xs transition-colors h-auto min-h-[42px]"
+            >
+              Proceed
+            </Button>
           </div>
         </div>
+        )
       )}
 
       {/* ========================================================================= */}

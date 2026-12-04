@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { Suspense, useState } from "react";
 import AOSProvider from "@/components/AOSProvider";
 import UnauthorisedLayout from "@/components/shared/unauthorisedLayout";
 import Footer from "@/components/main-landing-page/Footer";
@@ -13,19 +13,20 @@ import {
   WorkplacePillars,
   PricingSection,
   WorkExpFAQs,
-  EnrollModal,
+  ExperienceAccessModal,
 } from "@/components/workexp";
 import { Track } from "@/components/workexp/types";
+import useExperienceFlow from "@/hook/useExperienceFlow";
 
 export default function WorkExp() {
-  const [selectedTrack, setSelectedTrack] = useState<Track | null>(null);
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [, setSelectedTrack] = useState<Track | null>(null);
+  const { handleExperienceClick } = useExperienceFlow();
 
   const handleOpenEnroll = (track?: Track) => {
     if (track) {
       setSelectedTrack(track);
     }
-    setIsModalOpen(true);
+    handleExperienceClick();
   };
 
   return (
@@ -42,11 +43,9 @@ export default function WorkExp() {
           <WorkExpFAQs />
           <Footer />
 
-          <EnrollModal
-            isOpen={isModalOpen}
-            onClose={() => setIsModalOpen(false)}
-            selectedTrack={selectedTrack}
-          />
+          <Suspense fallback={null}>
+            <ExperienceAccessModal />
+          </Suspense>
         </div>
       </UnauthorisedLayout>
     </AOSProvider>

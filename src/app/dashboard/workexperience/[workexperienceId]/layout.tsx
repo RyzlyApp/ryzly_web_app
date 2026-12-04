@@ -1,14 +1,20 @@
 "use client";
 
-import React, { ReactNode, useState } from "react";
+import React, { ReactNode, useMemo, useState } from "react";
 import { useParams, usePathname } from "next/navigation";
 import {
   WorkExperienceHeader,
   WorkExperienceTabs,
-  DEFAULT_PROGRAMS,
   SwitchExperienceModal,
   ChangeIndustryModal,
+  EnrolledExperience,
 } from "@/components/workexperience";
+import {
+  useSingleWorkExperience,
+  usePublishedWorkExperience,
+  deriveExperienceProgress,
+  formatExperiencePrice,
+} from "@/hook/useWorkExperience";
 
 interface WorkExperienceDetailLayoutProps {
   children: ReactNode;
@@ -23,12 +29,45 @@ export default function WorkExperienceDetailLayout({
 
   const [isSwitchModalOpen, setIsSwitchModalOpen] = useState(false);
   const [isChangeIndustryOpen, setIsChangeIndustryOpen] = useState(false);
-  const [currentIndustry, setCurrentIndustry] = useState("Technology");
+  const [selectedIndustryOverride, setSelectedIndustryOverride] = useState<string | null>(null);
 
-  // Resolve matching program title or fallback
-  const matchedProgram = DEFAULT_PROGRAMS.find((p) => p.id === workexperienceId);
-  const experienceTitle =
-    matchedProgram?.title || "Product Design Work Experience";
+  const { data: experience } = useSingleWorkExperience(workexperienceId);
+  const { data: publishedExperiences } = usePublishedWorkExperience();
+
+  const progress = useMemo(
+    () => deriveExperienceProgress(experience),
+    [experience]
+  );
+
+  const experienceTitle = experience?.type?.name
+    ? `${experience.type.name} Work Experience`
+    : "";
+  const companyName = experience?.company?.name?.trim() || "";
+  const currentIndustry =
+    selectedIndustryOverride || experience?.industry?.name || "";
+  const isActive = experience ? experience.status === "published" : false;
+  const accessFeeText = formatExperiencePrice(experience?.pricing);
+
+  const switchableExperiences: EnrolledExperience[] | undefined = useMemo(() => {
+    if (!publishedExperiences || publishedExperiences.length === 0) {
+      return undefined;
+    }
+    return publishedExperiences.map((exp) => {
+      const expProgress = deriveExperienceProgress(exp);
+      return {
+        id: exp._id,
+        title: exp.type?.name
+          ? `${exp.type.name} Work Experience`
+          : "Work Experience",
+        company: exp.company?.name?.trim() || "",
+        industry: exp.industry?.name || "",
+        stageNumber: expProgress.completedStagesCount,
+        totalStages: expProgress.totalStages,
+        progressPercentage: expProgress.progressPercentage,
+        isCurrent: exp._id === workexperienceId,
+      };
+    });
+  }, [publishedExperiences, workexperienceId]);
 
   // Check if we are inside a specific task route e.g. /work/[workId] or standalone submit / detail sub-pages
   const isTaskView =
@@ -53,12 +92,12 @@ export default function WorkExperienceDetailLayout({
       {/* Persistent Header Banner */}
       <WorkExperienceHeader
         title={experienceTitle}
-        companyName="Company Name"
+        companyName={companyName}
         industryName={currentIndustry}
-        isActive={true}
-        currentStageNumber={2}
-        totalStages={5}
-        progressPercentage={40}
+        isActive={isActive}
+        currentStageNumber={progress.completedStagesCount}
+        totalStages={progress.totalStages}
+        progressPercentage={progress.progressPercentage}
         onSwitchExperience={() => setIsSwitchModalOpen(true)}
         onChangeIndustry={() => setIsChangeIndustryOpen(true)}
       />
@@ -74,15 +113,17 @@ export default function WorkExperienceDetailLayout({
         isOpen={isSwitchModalOpen}
         onOpenChange={setIsSwitchModalOpen}
         currentExperienceId={workexperienceId}
+        experiences={switchableExperiences}
       />
 
       {/* Change Industry Modal with Nested Payment Step */}
       <ChangeIndustryModal
         isOpen={isChangeIndustryOpen}
         onOpenChange={setIsChangeIndustryOpen}
-        workExperienceName={experienceTitle.replace(" Work Experience", "")}
+        workExperienceName={experience?.type?.name || ""}
         currentIndustryId={currentIndustry.toLowerCase()}
-        onPaymentSuccess={(newIndustry) => setCurrentIndustry(newIndustry)}
+        accessFeeText={accessFeeText}
+        onPaymentSuccess={(newIndustry) => setSelectedIndustryOverride(newIndustry)}
       />
     </div>
   );

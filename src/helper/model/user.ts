@@ -30,7 +30,8 @@ export interface IUser {
     instagramUsername: string;
     LinkedinUsername: string;
     tiktokUsername: string;
-    website: string
+    website: string;
+    referralSource?: string;
 }
 
 export interface IProfile {
@@ -52,7 +53,8 @@ export interface IProfile {
     instagramUsername: string;
     LinkedinUsername: string;
     tiktokUsername: string;
-    website: string
+    website: string;
+    referralSource?: string;
 }
 
 export interface IOrganisation {

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Modal,
   ModalContent,
@@ -8,12 +8,17 @@ import {
   ModalBody,
   Button,
 } from "@heroui/react";
-import { RiDeleteBinLine } from "react-icons/ri";
+import { RiDeleteBinLine, RiErrorWarningLine } from "react-icons/ri";
+import {
+  useVoiceRecorder,
+  formatAudioDuration,
+  RecordedVoiceNote,
+} from "@/hook/useVoiceRecorder";
 
 interface StandupRecordModalProps {
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
-  onSaveVoiceNote: (durationFormatted: string) => void;
+  onSaveVoiceNote: (voiceNote: RecordedVoiceNote) => void;
 }
 
 export default function StandupRecordModal({
@@ -21,74 +26,66 @@ export default function StandupRecordModal({
   onOpenChange,
   onSaveVoiceNote,
 }: StandupRecordModalProps) {
-  const [isPaused, setIsPaused] = useState(false);
-  const [seconds, setSeconds] = useState(0);
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
 
-  // Realistic heights for the 11 waveform bars matching the design reference
-  const waveformHeights = [18, 28, 16, 24, 38, 28, 22, 26, 24, 18, 12];
+  const {
+    status,
+    seconds,
+    levels,
+    error,
+    reachedMaxDuration,
+    startRecording,
+    pauseRecording,
+    resumeRecording,
+    stopAndSave,
+    discardRecording,
+  } = useVoiceRecorder({
+    maxDurationSeconds: 180,
+    barCount: 11,
+    playbackBarCount: 24,
+  });
 
-  // Start timer on open, clear on close
+  // Start recording automatically when modal opens; clean up on close
   useEffect(() => {
     if (isOpen) {
-      setIsPaused(false);
-      setSeconds(0);
+      startRecording();
     } else {
-      if (timerRef.current) clearInterval(timerRef.current);
+      discardRecording();
     }
-  }, [isOpen]);
+  }, [isOpen, startRecording, discardRecording]);
 
-  // Handle active counting when not paused
-  useEffect(() => {
-    if (isOpen && !isPaused) {
-      timerRef.current = setInterval(() => {
-        setSeconds((prev) => prev + 1);
-      }, 1000);
-    } else {
-      if (timerRef.current) clearInterval(timerRef.current);
+  const handleModalOpenChange = (open: boolean) => {
+    if (!open) {
+      discardRecording();
     }
-
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-    };
-  }, [isOpen, isPaused]);
-
-  // Format seconds into mm:ss (e.g. 00:40)
-  const formatTimer = (totalSeconds: number) => {
-    const mins = Math.floor(totalSeconds / 60);
-    const secs = totalSeconds % 60;
-    return `${mins.toString().padStart(2, "0")}:${secs
-      .toString()
-      .padStart(2, "0")}`;
-  };
-
-  const handlePause = () => {
-    setIsPaused(true);
-  };
-
-  const handleContinue = () => {
-    setIsPaused(false);
+    onOpenChange(open);
   };
 
   const handleDiscard = () => {
-    if (timerRef.current) clearInterval(timerRef.current);
-    setSeconds(0);
-    setIsPaused(false);
+    discardRecording();
     onOpenChange(false);
   };
 
-  const handleSave = () => {
-    if (timerRef.current) clearInterval(timerRef.current);
-    // If recorded less than a second, default to at least 00:05 or actual duration
-    const finalDuration = seconds > 0 ? formatTimer(seconds) : "00:40";
-    onSaveVoiceNote(finalDuration);
-    onOpenChange(false);
+  const handleSave = async () => {
+    if (isSaving) return;
+    setIsSaving(true);
+    const voiceNote = await stopAndSave();
+    setIsSaving(false);
+
+    if (voiceNote) {
+      onSaveVoiceNote(voiceNote);
+      onOpenChange(false);
+    }
   };
+
+  const isPaused = status === "paused";
+  const isRequesting = status === "requesting";
+  const isError = status === "error";
 
   return (
     <Modal
       isOpen={isOpen}
-      onOpenChange={onOpenChange}
+      onOpenChange={handleModalOpenChange}
       placement="center"
       backdrop="blur"
       size="xl"
@@ -103,98 +100,146 @@ export default function StandupRecordModal({
             {/* Header: Title */}
             <ModalHeader className="pb-2">
               <h2 className="text-xl sm:text-2xl font-bold text-[#1D1348] tracking-tight">
-                Recording
+                {isError
+                  ? "Microphone Unavailable"
+                  : isPaused
+                  ? "Recording Paused"
+                  : isRequesting
+                  ? "Connecting Microphone..."
+                  : "Recording"}
               </h2>
             </ModalHeader>
 
             {/* Body: Waveform & Timer & Actions */}
             <ModalBody className="py-4 flex flex-col items-center">
-              {/* Waveform Visualizer */}
-              <div className="flex items-center justify-center gap-1.5 h-12 w-full my-2">
-                {waveformHeights.map((height, idx) => (
-                  <span
-                    key={idx}
-                    style={{
-                      height: `${height}px`,
-                      animationDelay: `${idx * 0.1}s`,
-                    }}
-                    className={`w-1 sm:w-1.5 rounded-full bg-[#5160E7] transition-all duration-300 ${
-                      !isPaused
-                        ? idx % 2 === 0
-                          ? "animate-pulse"
-                          : "opacity-80"
-                        : "opacity-90"
-                    }`}
-                  />
-                ))}
-              </div>
+              {isError ? (
+                <div className="w-full flex flex-col items-center gap-4 py-4">
+                  <div className="w-full p-4 rounded-2xl bg-[#FEF3F2] border border-[#FEE4E2] flex items-start gap-3 text-left">
+                    <RiErrorWarningLine
+                      size={20}
+                      className="text-[#F04438] shrink-0 mt-0.5"
+                    />
+                    <p className="text-xs sm:text-sm text-[#3A3A3C] leading-relaxed">
+                      {error}
+                    </p>
+                  </div>
 
-              {/* Timer Display */}
-              <div className="text-2xl sm:text-3xl font-bold text-[#5160E7] mb-8 tracking-wide">
-                {formatTimer(seconds)}
-              </div>
-
-              {/* Bottom Control Actions */}
-              <div className="w-full flex items-center gap-3 pt-2">
-                {isPaused ? (
-                  /* ================= PAUSED STATE (Image 1) ================= */
-                  <>
-                    {/* Discard / Delete Red Trash Icon */}
-                    <button
-                      type="button"
-                      onClick={handleDiscard}
-                      className="p-2.5 text-[#F04438] hover:bg-red-50 rounded-full transition-colors cursor-pointer shrink-0"
-                      title="Discard recording"
-                      aria-label="Discard recording"
-                    >
-                      <RiDeleteBinLine size={22} />
-                    </button>
-
-                    <div className="flex items-center gap-2.5 sm:gap-3 ml-auto">
-                      {/* Continue Recording Button */}
-                      <Button
-                        type="button"
-                        variant="bordered"
-                        onPress={handleContinue}
-                        className="border-[#ECEBF0] text-[#1D1348] hover:bg-gray-50 rounded-full px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-semibold transition-colors shadow-xs h-auto min-h-[40px]"
-                      >
-                        Continue Recording
-                      </Button>
-
-                      {/* Save and Attach Voice Note Button */}
-                      <Button
-                        type="button"
-                        onPress={handleSave}
-                        className="bg-[#5160E7] hover:bg-[#5160E7]/90 text-white rounded-full px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-semibold transition-colors shadow-xs h-auto min-h-[40px]"
-                      >
-                        Save and Attach Voice Note
-                      </Button>
-                    </div>
-                  </>
-                ) : (
-                  /* ================= ACTIVE RECORDING STATE (Image 2) ================= */
-                  <div className="w-full flex items-center justify-center gap-2.5 sm:gap-3">
-                    {/* Pause Recording Button */}
+                  <div className="flex items-center gap-3 pt-2">
                     <Button
                       type="button"
                       variant="bordered"
-                      onPress={handlePause}
-                      className="border-[#ECEBF0] text-[#1D1348] hover:bg-gray-50 rounded-full px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-semibold transition-colors shadow-xs h-auto min-h-[40px]"
+                      onPress={handleDiscard}
+                      className="border-[#ECEBF0] text-[#1D1348] hover:bg-gray-50 rounded-full px-5 py-2.5 text-xs sm:text-sm font-semibold shadow-xs h-auto min-h-[40px]"
                     >
-                      Pause Recording
+                      Cancel
                     </Button>
-
-                    {/* Save and Attach Voice Note Button */}
                     <Button
                       type="button"
-                      onPress={handleSave}
-                      className="bg-[#5160E7] hover:bg-[#5160E7]/90 text-white rounded-full px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-semibold transition-colors shadow-xs h-auto min-h-[40px]"
+                      onPress={() => startRecording()}
+                      className="bg-[#5160E7] hover:bg-[#5160E7]/90 text-white rounded-full px-5 py-2.5 text-xs sm:text-sm font-semibold shadow-xs h-auto min-h-[40px]"
                     >
-                      Save and Attach Voice Note
+                      Try Again
                     </Button>
                   </div>
-                )}
-              </div>
+                </div>
+              ) : (
+                <>
+                  {/* Live Waveform Visualizer */}
+                  <div className="flex items-center justify-center gap-1.5 h-12 w-full my-2">
+                    {levels.map((level, idx) => {
+                      const heightPx = Math.round(10 + level * 34);
+                      return (
+                        <span
+                          key={idx}
+                          style={{ height: `${heightPx}px` }}
+                          className={`w-1 sm:w-1.5 rounded-full bg-[#5160E7] transition-[height] duration-75 ${
+                            isPaused || isRequesting ? "opacity-60" : "opacity-100"
+                          }`}
+                        />
+                      );
+                    })}
+                  </div>
+
+                  {/* Timer Display */}
+                  <div className="text-2xl sm:text-3xl font-bold text-[#5160E7] tracking-wide">
+                    {formatAudioDuration(seconds, true)}
+                  </div>
+
+                  <p className="text-[11px] sm:text-xs text-[#64748B] mb-6 mt-1">
+                    {reachedMaxDuration
+                      ? "Maximum recording limit (03:00) reached."
+                      : "Maximum duration: 03:00"}
+                  </p>
+
+                  {/* Bottom Control Actions */}
+                  <div className="w-full flex items-center gap-3 pt-2">
+                    {isPaused ? (
+                      /* ================= PAUSED STATE ================= */
+                      <>
+                        {/* Discard / Delete Red Trash Icon */}
+                        <button
+                          type="button"
+                          onClick={handleDiscard}
+                          className="p-2.5 text-[#F04438] hover:bg-red-50 rounded-full transition-colors cursor-pointer shrink-0"
+                          title="Discard recording"
+                          aria-label="Discard recording"
+                        >
+                          <RiDeleteBinLine size={22} />
+                        </button>
+
+                        <div className="flex items-center gap-2.5 sm:gap-3 ml-auto">
+                          {/* Continue Recording Button */}
+                          {!reachedMaxDuration && (
+                            <Button
+                              type="button"
+                              variant="bordered"
+                              onPress={resumeRecording}
+                              className="border-[#ECEBF0] text-[#1D1348] hover:bg-gray-50 rounded-full px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-semibold transition-colors shadow-xs h-auto min-h-[40px]"
+                            >
+                              Continue Recording
+                            </Button>
+                          )}
+
+                          {/* Save and Attach Voice Note Button */}
+                          <Button
+                            type="button"
+                            isLoading={isSaving}
+                            onPress={handleSave}
+                            className="bg-[#5160E7] hover:bg-[#5160E7]/90 text-white rounded-full px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-semibold transition-colors shadow-xs h-auto min-h-[40px]"
+                          >
+                            Save and Attach Voice Note
+                          </Button>
+                        </div>
+                      </>
+                    ) : (
+                      /* ================= ACTIVE RECORDING STATE ================= */
+                      <div className="w-full flex items-center justify-center gap-2.5 sm:gap-3">
+                        {/* Pause Recording Button */}
+                        <Button
+                          type="button"
+                          variant="bordered"
+                          isDisabled={isRequesting}
+                          onPress={pauseRecording}
+                          className="border-[#ECEBF0] text-[#1D1348] hover:bg-gray-50 rounded-full px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-semibold transition-colors shadow-xs h-auto min-h-[40px]"
+                        >
+                          Pause Recording
+                        </Button>
+
+                        {/* Save and Attach Voice Note Button */}
+                        <Button
+                          type="button"
+                          isLoading={isSaving}
+                          isDisabled={isRequesting}
+                          onPress={handleSave}
+                          className="bg-[#5160E7] hover:bg-[#5160E7]/90 text-white rounded-full px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-semibold transition-colors shadow-xs h-auto min-h-[40px]"
+                        >
+                          Save and Attach Voice Note
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
             </ModalBody>
           </>
         )}
