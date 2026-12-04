@@ -1,12 +1,17 @@
 export interface ProgramCardItem {
   id: string;
+  _id?: string;
   title: string;
   description: string;
   image: string;
+  coverImage?: string;
+  industry?: string;
+  company?: string;
+  category?: string;
   companiesCount?: number;
   level?: string;
   priceText?: string;
-  status?: "available" | "ongoing" | "completed";
+  status?: "available" | "ongoing" | "completed" | "pending" | "draft";
 }
 
 export interface WorkTaskDetail {
