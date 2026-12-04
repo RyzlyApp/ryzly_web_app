@@ -2,8 +2,10 @@ import { usePathname, useRouter } from "next/navigation";
 import { CustomButton, CustomImage } from "../custom";
 import { useAtom, useSetAtom } from "jotai";
 import { userActionsAtom, userAtom } from "@/helper/atom/user";
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { textLimit } from "@/helper/utils/textlimit";
+import useExperienceFlow from "@/hook/useExperienceFlow";
+import { ExperienceAccessModal } from "../workexp";
 import {
     Popover,
     PopoverTrigger,
@@ -41,17 +43,14 @@ export default function ExploreChallengeNavbar() {
     const router = useRouter();
     const path = usePathname();
 
+    const { handleExperienceClick } = useExperienceFlow();
+
     const linkdata: MenuItem[] = [
         {
             name: "Challenges",
             link: "/challenges",
             isList: false,
         },
-        // {
-        //     name: "Work Experience",
-        //     link: "/workexp",
-        //     isList: false,
-        // },
         {
             name: "How to Use",
             link: "/main/howtouse",
@@ -80,7 +79,12 @@ export default function ExploreChallengeNavbar() {
         dispatch({ type: "fetch" });
     }, [dispatch]);
 
-    const clickHandler = (link: string) => {
+    const clickHandler = (link: string, name?: string) => {
+        if (name === "Experience" || link === "/workexp") {
+            setIsOpen(false);
+            handleExperienceClick();
+            return;
+        }
         router.push(link);
         setIsOpen(false);
     };
@@ -158,8 +162,17 @@ export default function ExploreChallengeNavbar() {
                         return (
                             <button
                                 key={index}
-                                onClick={() => router.push(MenuItem?.link)}
-                                className={` ${isActive ? " text-primary " : " text-black "} font-medium hover:text-primary h-[45px] text-sm flex items-center `}
+                                onClick={() => {
+                                    if (
+                                        MenuItem?.name === "Experience" ||
+                                        MenuItem?.link === "/workexp"
+                                    ) {
+                                        handleExperienceClick();
+                                    } else {
+                                        router.push(MenuItem?.link);
+                                    }
+                                }}
+                                className={` ${isActive ? " text-primary " : " text-black "} font-medium hover:text-primary h-[45px] text-sm flex items-center cursor-pointer `}
                             >
                                 {MenuItem?.name}
                             </button>
@@ -353,9 +366,12 @@ export default function ExploreChallengeNavbar() {
                                             <button
                                                 key={index}
                                                 onClick={() =>
-                                                    clickHandler(MenuItem?.link)
+                                                    clickHandler(
+                                                        MenuItem?.link,
+                                                        MenuItem?.name,
+                                                    )
                                                 }
-                                                className={` ${isActive ? " text-primary " : " text-black "} font-medium hover:text-primary h-[40px] text-sm flex items-center `}
+                                                className={` ${isActive ? " text-primary " : " text-black "} font-medium hover:text-primary h-[40px] text-sm flex items-center cursor-pointer `}
                                             >
                                                 {MenuItem?.name}
                                             </button>
@@ -402,6 +418,10 @@ export default function ExploreChallengeNavbar() {
                     </PopoverContent>
                 </Popover>
             </div>
+
+            <Suspense fallback={null}>
+                <ExperienceAccessModal />
+            </Suspense>
         </div>
     );
 }

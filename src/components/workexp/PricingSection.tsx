@@ -87,7 +87,7 @@ export default function PricingSection({ onOpenEnroll }: PricingSectionProps) {
 
               <div>
                 <button
-                  // onClick={onOpenEnroll}
+                  onClick={onOpenEnroll}
                   className="w-full py-4 bg-[#5160E7] hover:bg-[#4352D9] text-white font-semibold text-base rounded-full shadow-[0_10px_30px_rgba(81,96,231,0.4)] transition-all duration-200 transform hover:-translate-y-0.5 active:translate-y-0 cursor-pointer flex items-center justify-center gap-2"
                 >
                   <span>Build Work Experience</span>
