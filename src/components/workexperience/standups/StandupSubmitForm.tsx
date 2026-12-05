@@ -1,46 +1,193 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button, Accordion, AccordionItem } from "@heroui/react";
+import { addToast } from "@heroui/toast";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   RiArrowLeftLine,
   RiBriefcaseLine,
   RiMicLine,
   RiLightbulbLine,
   RiCheckLine,
+  RiErrorWarningLine,
 } from "react-icons/ri";
 import StandupAudioPlayer from "./StandupAudioPlayer";
 import { StandupRecordModal } from "../modals";
+import { RecordedVoiceNote } from "@/hook/useVoiceRecorder";
+import httpService from "@/helper/services/httpService";
+import {
+  useSingleWorkExperience,
+  deriveExperienceProgress,
+} from "@/hook/useWorkExperience";
 
 interface StandupSubmitFormProps {
   workexperienceId?: string;
   stageName?: string;
 }
 
+const extractErrorMessage = (error: unknown): string => {
+  if (typeof error === "string" && error.trim()) return error;
+  if (error && typeof error === "object") {
+    const errObj = error as {
+      message?: string | string[];
+      error?: string | { message?: string };
+    };
+    if (Array.isArray(errObj.message) && errObj.message.length > 0) {
+      return String(errObj.message[0]);
+    }
+    if (typeof errObj.message === "string" && errObj.message.trim()) {
+      return errObj.message;
+    }
+    if (typeof errObj.error === "string" && errObj.error.trim()) {
+      return errObj.error;
+    }
+    if (
+      errObj.error &&
+      typeof errObj.error === "object" &&
+      typeof errObj.error.message === "string"
+    ) {
+      return errObj.error.message;
+    }
+  }
+  return "Failed to submit standup. Please try again.";
+};
+
 export default function StandupSubmitForm({
-  workexperienceId = "product-design",
-  stageName = "Stage 2: Design & Iterate",
+  workexperienceId = "",
+  stageName,
 }: StandupSubmitFormProps) {
   const router = useRouter();
+  const queryClient = useQueryClient();
 
-  const [workedOn, setWorkedOn] = useState("");
-  const [workingOnNext, setWorkingOnNext] = useState("");
+  const { data: experience } = useSingleWorkExperience(workexperienceId);
+  const progress = useMemo(
+    () => deriveExperienceProgress(experience),
+    [experience]
+  );
+
+  const resolvedStageName =
+    stageName ||
+    (progress.currentStage
+      ? `Stage ${
+          progress.stages.find((s) => s.status === "current")?.id ?? 1
+        }: ${progress.currentStage.title}`
+      : "Standup Update");
+
+  const [previousWork, setPreviousWork] = useState("");
+  const [nextWork, setNextWork] = useState("");
   const [isBlocked, setIsBlocked] = useState<"no" | "yes">("no");
 
-  // Audio recording state (true = recorded state; false = unrecorded state)
-  const [hasVoiceNote, setHasVoiceNote] = useState(false);
-  const [recordedDuration, setRecordedDuration] = useState("0:40");
+  const [voiceNote, setVoiceNote] = useState<RecordedVoiceNote | null>(null);
   const [isRecordModalOpen, setIsRecordModalOpen] = useState(false);
+  const [validationError, setValidationError] = useState<string | null>(null);
   const [submittedMessage, setSubmittedMessage] = useState<string | null>(null);
+
+  // Revoke object URL when replaced or on unmount
+  useEffect(() => {
+    const currentUrl = voiceNote?.blobUrl;
+    return () => {
+      if (currentUrl) {
+        URL.revokeObjectURL(currentUrl);
+      }
+    };
+  }, [voiceNote?.blobUrl]);
+
+  const submitStandupMutation = useMutation({
+    mutationFn: async (formData: FormData) => {
+      const response = await httpService.post("/standups", formData, {
+        headers: {
+          "Content-Type": "multipart/form-data",
+        },
+      });
+      return response.data;
+    },
+    onSuccess: (res) => {
+      const successMsg =
+        (res && typeof res === "object" && "message" in res && typeof res.message === "string"
+          ? res.message
+          : null) || "Standup submitted successfully!";
+
+      setValidationError(null);
+      setSubmittedMessage(successMsg);
+
+      addToast({
+        title: "Standup Submitted",
+        description: successMsg,
+        color: "success",
+      });
+
+      queryClient.invalidateQueries({
+        queryKey: ["standups", workexperienceId],
+      });
+
+      setTimeout(() => {
+        router.push(`/dashboard/workexperience/${workexperienceId}/standups`);
+      }, 1200);
+    },
+    onError: (error: unknown) => {
+      const message = extractErrorMessage(error);
+      setValidationError(message);
+      addToast({
+        title: "Submission Failed",
+        description: message,
+        color: "danger",
+      });
+    },
+  });
+
+  const handleSaveVoiceNote = (recorded: RecordedVoiceNote) => {
+    setVoiceNote(recorded);
+    setValidationError(null);
+  };
+
+  const handleDeleteVoiceNote = () => {
+    setVoiceNote(null);
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    setSubmittedMessage("Standup submitted successfully!");
-    setTimeout(() => {
-      router.push(`/dashboard/workexperience/${workexperienceId}/standups`);
-    }, 1500);
+    setValidationError(null);
+
+    const trimmedPrevious = previousWork.trim();
+    const trimmedNext = nextWork.trim();
+    const hasBlockers = isBlocked === "yes";
+
+    if (!workexperienceId) {
+      setValidationError("Work experience identifier is missing.");
+      return;
+    }
+
+    if (!trimmedPrevious) {
+      setValidationError("Please share what you worked on previously.");
+      return;
+    }
+
+    if (!trimmedNext) {
+      setValidationError("Please share what you plan to work on next.");
+      return;
+    }
+
+    if (hasBlockers && !voiceNote?.file) {
+      setValidationError(
+        "A voice message explaining your blocker is required when you select \"Yes, I'm blocked\"."
+      );
+      return;
+    }
+
+    const formData = new FormData();
+    formData.append("workExperienceId", workexperienceId);
+    formData.append("previousWork", trimmedPrevious);
+    formData.append("nextWork", trimmedNext);
+    formData.append("hasBlockers", String(hasBlockers));
+
+    if (voiceNote?.file) {
+      formData.append("blockerVoiceMessage", voiceNote.file);
+    }
+
+    submitStandupMutation.mutate(formData);
   };
 
   return (
@@ -57,39 +204,6 @@ export default function StandupSubmitForm({
           />
           <span>Back to Standups</span>
         </Link>
-
-        {/* State Preview Switcher */}
-        <div className="inline-flex items-center gap-1 bg-gray-100 p-1 rounded-xl text-xs font-medium shrink-0">
-          <button
-            type="button"
-            onClick={() => setHasVoiceNote(true)}
-            className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
-              hasVoiceNote
-                ? "bg-white text-gray-900 shadow-xs font-semibold"
-                : "text-gray-500 hover:text-gray-900"
-            }`}
-          >
-            Voice Recorded
-          </button>
-          <button
-            type="button"
-            onClick={() => setHasVoiceNote(false)}
-            className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
-              !hasVoiceNote
-                ? "bg-white text-gray-900 shadow-xs font-semibold"
-                : "text-gray-500 hover:text-gray-900"
-            }`}
-          >
-            Voice Unrecorded
-          </button>
-          <button
-            type="button"
-            onClick={() => setIsRecordModalOpen(true)}
-            className="px-3 py-1 rounded-lg transition-all cursor-pointer bg-[#5160E7] text-white hover:bg-[#5160E7]/90 font-semibold"
-          >
-            Record Modal
-          </button>
-        </div>
       </div>
 
       {/* 2. Header: Title, Description & Stage Pill */}
@@ -98,22 +212,30 @@ export default function StandupSubmitForm({
           Submit Standup
         </h1>
         <p className="text-xs sm:text-sm text-[#3A3A3C]">
-          Share a quick update on your progress, next steps, and any blockers. You
-          can also just record a voice note
+          Share a quick update on your progress, next steps, and any blockers.
+          Record a voice note if you&apos;re blocked or want to add extra context.
         </p>
 
         <div className="pt-1">
           <span className="inline-flex items-center gap-1.5 bg-[#F2F4FF] text-[#5160E7] text-xs font-semibold px-3 py-1 rounded-full border border-[#EEF0FF]">
             <RiBriefcaseLine size={13} />
-            <span>{stageName}</span>
+            <span>{resolvedStageName}</span>
           </span>
         </div>
       </div>
 
+      {/* Validation / API Error Banner */}
+      {validationError && (
+        <div className="p-3.5 bg-[#FEF3F2] border border-[#FEE4E2] rounded-xl text-xs font-semibold text-[#F04438] flex items-center gap-2">
+          <RiErrorWarningLine size={16} className="shrink-0" />
+          <span>{validationError}</span>
+        </div>
+      )}
+
       {/* Success banner if submitted */}
       {submittedMessage && (
-        <div className="p-3 bg-[#E8FAF0] border border-[#A6F4C5] rounded-xl text-xs font-semibold text-[#10B981] flex items-center gap-2">
-          <RiCheckLine size={16} />
+        <div className="p-3.5 bg-[#E8FAF0] border border-[#A6F4C5] rounded-xl text-xs font-semibold text-[#10B981] flex items-center gap-2">
+          <RiCheckLine size={16} className="shrink-0" />
           <span>{submittedMessage}</span>
         </div>
       )}
@@ -138,9 +260,12 @@ export default function StandupSubmitForm({
 
             <textarea
               rows={4}
-              value={workedOn}
-              onChange={(e) => setWorkedOn(e.target.value)}
-              placeholder="This is a test project"
+              value={previousWork}
+              onChange={(e) => {
+                setPreviousWork(e.target.value);
+                if (validationError) setValidationError(null);
+              }}
+              placeholder="Share what you worked on previously..."
               className="w-full border border-gray-200 rounded-2xl p-4 text-xs sm:text-sm text-[#1C1C1E] placeholder-gray-400 focus:outline-none focus:border-[#5160E7] focus:ring-1 focus:ring-[#5160E7] transition-all resize-y"
             />
           </div>
@@ -158,9 +283,12 @@ export default function StandupSubmitForm({
 
             <textarea
               rows={4}
-              value={workingOnNext}
-              onChange={(e) => setWorkingOnNext(e.target.value)}
-              placeholder="This is a test project"
+              value={nextWork}
+              onChange={(e) => {
+                setNextWork(e.target.value);
+                if (validationError) setValidationError(null);
+              }}
+              placeholder="Share what you plan to work on next..."
               className="w-full border border-gray-200 rounded-2xl p-4 text-xs sm:text-sm text-[#1C1C1E] placeholder-gray-400 focus:outline-none focus:border-[#5160E7] focus:ring-1 focus:ring-[#5160E7] transition-all resize-y"
             />
           </div>
@@ -180,7 +308,10 @@ export default function StandupSubmitForm({
               {/* Option A: No blockers */}
               <button
                 type="button"
-                onClick={() => setIsBlocked("no")}
+                onClick={() => {
+                  setIsBlocked("no");
+                  if (validationError) setValidationError(null);
+                }}
                 className={`flex items-center gap-3 p-3.5 rounded-2xl border transition-all text-left cursor-pointer ${
                   isBlocked === "no"
                     ? "border-[#5160E7] bg-[#F2F4FF]/50 shadow-xs"
@@ -206,7 +337,10 @@ export default function StandupSubmitForm({
               {/* Option B: Yes, I'm blocked */}
               <button
                 type="button"
-                onClick={() => setIsBlocked("yes")}
+                onClick={() => {
+                  setIsBlocked("yes");
+                  if (validationError) setValidationError(null);
+                }}
                 className={`flex items-center gap-3 p-3.5 rounded-2xl border transition-all text-left cursor-pointer ${
                   isBlocked === "yes"
                     ? "border-[#5160E7] bg-[#F2F4FF]/50 shadow-xs"
@@ -232,29 +366,47 @@ export default function StandupSubmitForm({
           </div>
 
           {/* Voice Note Section */}
-          <div className="pt-1">
-            {hasVoiceNote ? (
+          <div className="pt-1 flex flex-col gap-2">
+            {isBlocked === "yes" && (
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-[#1D1348]">
+                  Blocker voice message
+                </span>
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#FEF3F2] text-[#F04438]">
+                  Required when blocked
+                </span>
+              </div>
+            )}
+
+            {voiceNote ? (
               /* Recorded Voice Note State */
               <StandupAudioPlayer
-                duration={recordedDuration}
-                onDelete={() => setHasVoiceNote(false)}
+                src={voiceNote.blobUrl}
+                duration={voiceNote.durationFormatted}
+                peaks={voiceNote.peaks}
+                onDelete={handleDeleteVoiceNote}
               />
             ) : (
               /* Unrecorded Voice Note State */
-              <div
+              <button
+                type="button"
                 onClick={() => setIsRecordModalOpen(true)}
-                className="border-2 border-dashed border-[#5160E7] rounded-2xl p-7 sm:p-8 flex flex-col items-center justify-center text-center cursor-pointer bg-white hover:bg-[#F2F4FF]/30 transition-all group"
+                className="w-full border-2 border-dashed border-[#5160E7] rounded-2xl p-7 sm:p-8 flex flex-col items-center justify-center text-center cursor-pointer bg-white hover:bg-[#F2F4FF]/30 transition-all group"
               >
                 <div className="w-12 h-12 rounded-full bg-[#F2F4FF] text-[#5160E7] flex items-center justify-center mb-2.5 group-hover:scale-105 transition-transform">
                   <RiMicLine size={24} />
                 </div>
                 <span className="text-xs sm:text-sm font-bold text-[#1C1C1E]">
-                  Or record a voice note
+                  {isBlocked === "yes"
+                    ? "Record blocker voice message"
+                    : "Or record a voice note"}
                 </span>
                 <span className="text-[11px] sm:text-xs text-[#3A3A3C] mt-0.5">
-                  Record standup (up to 3 minutes)
+                  {isBlocked === "yes"
+                    ? "Explain your blocker (required, up to 3 minutes)"
+                    : "Record standup (optional, up to 3 minutes)"}
                 </span>
-              </div>
+              </button>
             )}
           </div>
 
@@ -262,6 +414,8 @@ export default function StandupSubmitForm({
           <div className="flex items-center ml-auto pt-2">
             <Button
               type="submit"
+              isLoading={submitStandupMutation.isPending}
+              isDisabled={submitStandupMutation.isPending}
               className="bg-[#5160E7] hover:bg-[#5160E7]/90 text-white rounded-full px-10 py-3 text-xs sm:text-sm font-semibold transition-colors shadow-xs h-auto min-h-[44px]"
             >
               Submit Standup
@@ -345,10 +499,7 @@ export default function StandupSubmitForm({
       <StandupRecordModal
         isOpen={isRecordModalOpen}
         onOpenChange={setIsRecordModalOpen}
-        onSaveVoiceNote={(duration) => {
-          setRecordedDuration(duration);
-          setHasVoiceNote(true);
-        }}
+        onSaveVoiceNote={handleSaveVoiceNote}
       />
     </div>
   );

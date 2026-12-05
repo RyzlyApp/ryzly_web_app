@@ -3,7 +3,13 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Button, Popover, PopoverTrigger, PopoverContent } from "@heroui/react";
+import {
+  Button,
+  Popover,
+  PopoverTrigger,
+  PopoverContent,
+  Skeleton,
+} from "@heroui/react";
 import {
   RiCheckboxCircleFill,
   RiRecordCircleFill,
@@ -12,86 +18,41 @@ import {
   RiLock2Line,
   RiCheckLine,
 } from "react-icons/ri";
-import { WorkStageDetail, WorkTaskDetail } from "../types";
+import { WorkTaskDetail } from "../types";
 import { RequestCertificateModal } from "../modals";
+import { useWorkExperienceStages } from "@/hook/useWorkExperience";
 
-const DEFAULT_WORK_STAGES: WorkStageDetail[] = [
+// Task UI placeholder preserved until task logic and endpoints are provided
+const DEFAULT_STAGE_TASKS: WorkTaskDetail[] = [
   {
-    id: 1,
-    name: "Onboarding",
-    status: "completed",
-    description: "Welcome and initial setup to get you familiar with team workflows.",
-    tasksCompleted: 3,
-    totalTasks: 3,
-    tasks: [],
-  },
-  {
-    id: 2,
-    name: "Design & Iterate",
-    status: "in_progress",
+    id: "task-1",
+    title: "Analyse feedback and identify key insights",
     description:
-      "Turn insights into improved design solutions. You'll refine your concepts, explore options and prepare a stronger design for testing.",
-    tasksCompleted: 2,
-    totalTasks: 4,
-    tasks: [
-      {
-        id: "task-1",
-        title: "Analyse feedback and identify key insights",
-        description:
-          "Review user and stakeholder feedback, then summarise key takeaways.",
-        status: "completed",
-      },
-      {
-        id: "task-2",
-        title: "Update your design based on insights",
-        description:
-          "Refine your design to address the feedback and improve the solution.",
-        status: "completed",
-      },
-      {
-        id: "task-3",
-        title: "Explore alternative design options",
-        description:
-          "Create 2–3 design directions and explain your approach.",
-        status: "in_progress",
-      },
-      {
-        id: "task-4",
-        title: "Prepare for user testing",
-        description:
-          "Finalise the design and create a short testing plan.",
-        status: "not_started",
-        dueText: "Due in 4 days",
-        isLocked: true,
-      },
-    ],
+      "Review user and stakeholder feedback, then summarise key takeaways.",
+    status: "completed",
   },
   {
-    id: 3,
-    name: "User Testing",
-    status: "not_started",
-    description: "Validate assumptions with target users and gather observations.",
-    tasksCompleted: 0,
-    totalTasks: 3,
-    tasks: [],
+    id: "task-2",
+    title: "Update your design based on insights",
+    description:
+      "Refine your design to address the feedback and improve the solution.",
+    status: "completed",
   },
   {
-    id: 4,
-    name: "Final Delivery",
-    status: "not_started",
-    description: "Package final deliverables, documentation, and handover specs.",
-    tasksCompleted: 0,
-    totalTasks: 3,
-    tasks: [],
+    id: "task-3",
+    title: "Explore alternative design options",
+    description:
+      "Create 2–3 design directions and explain your approach.",
+    status: "in_progress",
   },
   {
-    id: 5,
-    name: "Wrap Up",
+    id: "task-4",
+    title: "Prepare for user testing",
+    description:
+      "Finalise the design and create a short testing plan.",
     status: "not_started",
-    description: "Reflect on learnings, update portfolio, and celebrate achievements.",
-    tasksCompleted: 0,
-    totalTasks: 2,
-    tasks: [],
+    dueText: "Due in 4 days",
+    isLocked: true,
   },
 ];
 
@@ -105,19 +66,24 @@ export default function WorkExperienceWork({
   isAllCompleted = false,
 }: WorkExperienceWorkProps) {
   const router = useRouter();
-  // Allow toggling between in-progress (Image 2) and completed (Image 1) for demo/QA
   const [completedView, setCompletedView] = useState<boolean>(isAllCompleted);
-  const [activeStageId, setActiveStageId] = useState<number>(completedView ? 5 : 2);
+  const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
   const [isCertModalOpen, setIsCertModalOpen] = useState(false);
 
-  const stages = DEFAULT_WORK_STAGES;
-  const currentStage =
-    stages.find((s) => s.id === activeStageId) || stages[1];
+  const { data: stages = [], isLoading: isStagesLoading } =
+    useWorkExperienceStages(workexperienceId);
 
-  // Tasks to display based on state
-  const tasksToDisplay = currentStage.tasks.length > 0
-    ? currentStage.tasks
-    : stages[1].tasks;
+  // Default to the first stage's _id once loaded
+  const activeStageId =
+    selectedStageId && stages.some((stage) => stage._id === selectedStageId)
+      ? selectedStageId
+      : stages[0]?._id ?? null;
+
+  const currentStage =
+    stages.find((stage) => stage._id === activeStageId) || stages[0] || null;
+
+  // Task side UI left as-is until task logic & endpoints are provided
+  const tasksToDisplay = DEFAULT_STAGE_TASKS;
 
   return (
     <div className="w-full flex flex-col gap-8 font-inter">
@@ -138,7 +104,7 @@ export default function WorkExperienceWork({
             type="button"
             onClick={() => {
               setCompletedView(false);
-              setActiveStageId(2);
+              setSelectedStageId(stages[0]?._id ?? null);
             }}
             className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
               !completedView
@@ -152,7 +118,7 @@ export default function WorkExperienceWork({
             type="button"
             onClick={() => {
               setCompletedView(true);
-              setActiveStageId(5);
+              setSelectedStageId(stages[stages.length - 1]?._id ?? null);
             }}
             className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
               completedView
@@ -171,70 +137,90 @@ export default function WorkExperienceWork({
         <div className="lg:col-span-4 bg-white rounded-3xl border border-gray-100 p-6 flex flex-col shadow-xs">
           <div className="flex flex-col mb-6">
             <h3 className="text-base font-bold text-[#1D1348]">Work Stages</h3>
-            <span className="text-xs text-[#475467] mt-0.5">5 stages • Self-paced</span>
+            <span className="text-xs text-[#475467] mt-0.5">
+              {stages.length} {stages.length === 1 ? "stage" : "stages"} • Self-paced
+            </span>
           </div>
 
-          <div className="flex flex-col">
-            {stages.map((stage, idx) => {
-              const isSelected = stage.id === activeStageId;
-              const isStageCompleted = completedView || stage.status === "completed";
-              const isStageInProgress = !completedView && stage.status === "in_progress";
-              const isLast = idx === stages.length - 1;
+          {isStagesLoading ? (
+            <div className="flex flex-col gap-4">
+              {[1, 2, 3].map((item) => (
+                <div key={item} className="flex items-center justify-between gap-3 p-2">
+                  <div className="flex items-center gap-3 flex-1">
+                    <Skeleton className="w-5 h-5 rounded-full shrink-0" />
+                    <Skeleton className="h-4 w-3/4 rounded-lg" />
+                  </div>
+                  <Skeleton className="h-5 w-16 rounded-full shrink-0" />
+                </div>
+              ))}
+            </div>
+          ) : stages.length === 0 ? (
+            <p className="text-xs sm:text-sm text-[#475467] py-4">
+              No stages available for this work experience yet.
+            </p>
+          ) : (
+            <div className="flex flex-col">
+              {stages.map((stage, idx) => {
+                const isSelected = stage._id === activeStageId;
+                const isStageCompleted = completedView;
+                const isStageInProgress = !completedView && idx === 0;
+                const isLast = idx === stages.length - 1;
 
-              return (
-                <div key={stage.id} className="flex flex-col">
-                  <div
-                    onClick={() => setActiveStageId(stage.id)}
-                    className={`flex items-center justify-between gap-3 p-2 rounded-xl transition-all cursor-pointer ${
-                      isSelected ? "bg-[#F2F4FF]/50" : "hover:bg-gray-50/50"
-                    }`}
-                  >
-                    <div className="flex items-center gap-3">
+                return (
+                  <div key={stage._id} className="flex flex-col">
+                    <div
+                      onClick={() => setSelectedStageId(stage._id)}
+                      className={`flex items-center justify-between gap-3 p-2 rounded-xl transition-all cursor-pointer ${
+                        isSelected ? "bg-[#F2F4FF]/50" : "hover:bg-gray-50/50"
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        {isStageCompleted ? (
+                          <RiCheckboxCircleFill size={20} className="text-[#10B981] shrink-0" />
+                        ) : isStageInProgress ? (
+                          <RiRecordCircleFill size={20} className="text-[#5160E7] shrink-0" />
+                        ) : (
+                          <RiRadioButtonLine size={20} className="text-[#3A3A3C] shrink-0" />
+                        )}
+
+                        <span
+                          className={`text-xs sm:text-sm truncate ${
+                            isSelected
+                              ? "font-bold text-[#5160E7]"
+                              : isStageCompleted
+                              ? "font-medium text-[#1C1C1E]"
+                              : "text-[#3A3A3C]"
+                          }`}
+                        >
+                          {stage.title}
+                        </span>
+                      </div>
+
+                      {/* Status Pill */}
                       {isStageCompleted ? (
-                        <RiCheckboxCircleFill size={20} className="text-[#10B981] shrink-0" />
+                        <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#E8FAF0] text-[#10B981] shrink-0">
+                          Completed
+                        </span>
                       ) : isStageInProgress ? (
-                        <RiRecordCircleFill size={20} className="text-[#5160E7] shrink-0" />
+                        <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#F2F4FF] text-[#5160E7] shrink-0">
+                          In progress
+                        </span>
                       ) : (
-                        <RiRadioButtonLine size={20} className="text-[#3A3A3C] shrink-0" />
+                        <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-[#64748B] shrink-0">
+                          Not started
+                        </span>
                       )}
-
-                      <span
-                        className={`text-xs sm:text-sm ${
-                          isSelected
-                            ? "font-bold text-[#5160E7]"
-                            : isStageCompleted
-                            ? "font-medium text-[#1C1C1E]"
-                            : "text-[#3A3A3C]"
-                        }`}
-                      >
-                        {stage.name}
-                      </span>
                     </div>
 
-                    {/* Status Pill */}
-                    {isStageCompleted ? (
-                      <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#E8FAF0] text-[#10B981]">
-                        Completed
-                      </span>
-                    ) : isStageInProgress ? (
-                      <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#F2F4FF] text-[#5160E7]">
-                        In progress
-                      </span>
-                    ) : (
-                      <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-[#64748B]">
-                        Not started
-                      </span>
+                    {/* Vertical connecting line */}
+                    {!isLast && (
+                      <div className="w-0.5 h-6 bg-gray-200 ml-4.5 my-0.5" />
                     )}
                   </div>
-
-                  {/* Vertical connecting line */}
-                  {!isLast && (
-                    <div className="w-0.5 h-6 bg-gray-200 ml-4.5 my-0.5" />
-                  )}
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* ================= RIGHT COLUMN: Stage Tasks & Completion Banner ================= */}
@@ -251,7 +237,7 @@ export default function WorkExperienceWork({
                   Work Experience Completed! 🎉
                 </h3>
                 <p className="text-xs sm:text-sm text-[#475467] leading-relaxed max-w-xl">
-                  You've successfully completed all stages and tasks for this work experience.
+                  You&apos;ve successfully completed all stages and tasks for this work experience.
                 </p>
 
                 <div className="flex flex-wrap items-center justify-center sm:justify-start gap-3 mt-3">
@@ -277,10 +263,10 @@ export default function WorkExperienceWork({
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-6 pb-2">
               <div className="flex flex-col gap-1.5 max-w-lg">
                 <h3 className="text-xl font-bold text-[#1D1348] tracking-tight">
-                  {currentStage.name}
+                  {currentStage?.title || ""}
                 </h3>
                 <p className="text-xs sm:text-sm text-[#475467] leading-relaxed">
-                  {currentStage.description}
+                  {currentStage?.description || ""}
                 </p>
               </div>
 
