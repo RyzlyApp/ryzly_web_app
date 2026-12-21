@@ -3,7 +3,13 @@
 import React, { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Button, Accordion, AccordionItem } from "@heroui/react";
+import {
+  Button,
+  Accordion,
+  AccordionItem,
+  Select,
+  SelectItem,
+} from "@heroui/react";
 import { addToast } from "@heroui/toast";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -19,7 +25,7 @@ import { StandupRecordModal } from "../modals";
 import { RecordedVoiceNote } from "@/hook/useVoiceRecorder";
 import httpService from "@/helper/services/httpService";
 import {
-  useSingleWorkExperience,
+  useWorkExperienceProgress,
   deriveExperienceProgress,
 } from "@/hook/useWorkExperience";
 
@@ -62,18 +68,40 @@ export default function StandupSubmitForm({
   const router = useRouter();
   const queryClient = useQueryClient();
 
-  const { data: experience } = useSingleWorkExperience(workexperienceId);
+  const { data: progressData } = useWorkExperienceProgress(workexperienceId);
   const progress = useMemo(
-    () => deriveExperienceProgress(experience),
-    [experience]
+    () => deriveExperienceProgress(progressData),
+    [progressData]
   );
+
+  const unlockedStages = useMemo(
+    () => progress.activeStages.filter((stage) => stage.progress !== "LOCKED"),
+    [progress.activeStages]
+  );
+  const selectableStages =
+    unlockedStages.length > 0 ? unlockedStages : progress.activeStages;
+
+  const [selectedStageId, setSelectedStageId] = useState<string>("");
+
+  const activeStageId =
+    selectedStageId &&
+    selectableStages.some((stage) => stage._id === selectedStageId)
+      ? selectedStageId
+      : progress.currentStage?._id || selectableStages[0]?._id || "";
+
+  const activeStageIndex = progress.activeStages.findIndex(
+    (stage) => stage._id === activeStageId
+  );
+  const activeStageObj =
+    progress.activeStages.find((stage) => stage._id === activeStageId) ||
+    progress.currentStage;
 
   const resolvedStageName =
     stageName ||
-    (progress.currentStage
-      ? `Stage ${
-          progress.stages.find((s) => s.status === "current")?.id ?? 1
-        }: ${progress.currentStage.title}`
+    (activeStageObj
+      ? `Stage ${activeStageIndex >= 0 ? activeStageIndex + 1 : 1}: ${
+          activeStageObj.title
+        }`
       : "Standup Update");
 
   const [previousWork, setPreviousWork] = useState("");
@@ -121,6 +149,12 @@ export default function StandupSubmitForm({
 
       queryClient.invalidateQueries({
         queryKey: ["standups", workexperienceId],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["my-standups"],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["team-standups", workexperienceId],
       });
 
       setTimeout(() => {
@@ -170,15 +204,11 @@ export default function StandupSubmitForm({
       return;
     }
 
-    if (hasBlockers && !voiceNote?.file) {
-      setValidationError(
-        "A voice message explaining your blocker is required when you select \"Yes, I'm blocked\"."
-      );
-      return;
-    }
-
     const formData = new FormData();
     formData.append("workExperienceId", workexperienceId);
+    if (activeStageId) {
+      formData.append("stageId", activeStageId);
+    }
     formData.append("previousWork", trimmedPrevious);
     formData.append("nextWork", trimmedNext);
     formData.append("hasBlockers", String(hasBlockers));
@@ -247,6 +277,54 @@ export default function StandupSubmitForm({
       >
         {/* Left Column: Form Card */}
         <div className="lg:col-span-8 w-full bg-white rounded-3xl border border-gray-100 p-6 sm:p-8 flex flex-col gap-7 shadow-xs">
+          {/* Stage Selector (auto-defaults to user's current stage) */}
+          {selectableStages.length > 0 && (
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs sm:text-sm font-bold text-[#1C1C1E]">
+                  Stage
+                </span>
+                {activeStageId === progress.currentStage?._id && (
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#F2F4FF] text-[#5160E7]">
+                    Current Stage
+                  </span>
+                )}
+              </div>
+              <Select
+                aria-label="Select work experience stage"
+                placeholder="Select stage"
+                selectedKeys={activeStageId ? [activeStageId] : []}
+                onSelectionChange={(keys) => {
+                  const chosen = Array.from(keys)[0] as string;
+                  setSelectedStageId(chosen || "");
+                }}
+                variant="bordered"
+                classNames={{
+                  trigger:
+                    "bg-white border-gray-200 rounded-2xl min-h-[46px] hover:border-[#5160E7]",
+                  value: "text-xs sm:text-sm font-medium text-[#1C1C1E]",
+                }}
+              >
+                {selectableStages.map((stage) => {
+                  const stageIdx = progress.activeStages.findIndex(
+                    (s) => s._id === stage._id
+                  );
+                  const label = `Stage ${stageIdx >= 0 ? stageIdx + 1 : 1}: ${
+                    stage.title
+                  }`;
+                  return (
+                    <SelectItem key={stage._id} textValue={label}>
+                      {label}
+                      {stage._id === progress.currentStage?._id
+                        ? " (Current)"
+                        : ""}
+                    </SelectItem>
+                  );
+                })}
+              </Select>
+            </div>
+          )}
+
           {/* Question 1: What did you work on? */}
           <div className="flex flex-col gap-3">
             <div className="flex items-center gap-3">
@@ -365,19 +443,8 @@ export default function StandupSubmitForm({
             </div>
           </div>
 
-          {/* Voice Note Section */}
+          {/* Voice Note Section (available whether blocked or not) */}
           <div className="pt-1 flex flex-col gap-2">
-            {isBlocked === "yes" && (
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-[#1D1348]">
-                  Blocker voice message
-                </span>
-                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#FEF3F2] text-[#F04438]">
-                  Required when blocked
-                </span>
-              </div>
-            )}
-
             {voiceNote ? (
               /* Recorded Voice Note State */
               <StandupAudioPlayer
@@ -397,14 +464,10 @@ export default function StandupSubmitForm({
                   <RiMicLine size={24} />
                 </div>
                 <span className="text-xs sm:text-sm font-bold text-[#1C1C1E]">
-                  {isBlocked === "yes"
-                    ? "Record blocker voice message"
-                    : "Or record a voice note"}
+                  Or record a voice note
                 </span>
                 <span className="text-[11px] sm:text-xs text-[#3A3A3C] mt-0.5">
-                  {isBlocked === "yes"
-                    ? "Explain your blocker (required, up to 3 minutes)"
-                    : "Record standup (optional, up to 3 minutes)"}
+                  Record standup (optional, up to 3 minutes)
                 </span>
               </button>
             )}

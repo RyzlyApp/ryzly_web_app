@@ -10,7 +10,9 @@ import {
   RiCheckboxCircleFill,
   RiRecordCircleFill,
   RiRadioButtonLine,
+  RiLock2Line,
   RiArrowRightSLine,
+  RiFlashlightFill,
 } from "react-icons/ri";
 import { StageItem, CurrentTask, ActivityFeedItem, TeamUpdateItem } from "../types";
 
@@ -28,6 +30,10 @@ interface WorkExperienceOverviewProps {
   } | null;
   recentActivity?: ActivityFeedItem[];
   teamUpdates?: TeamUpdateItem[];
+  showEarlyPaymentBanner?: boolean;
+  earlyDiscountPriceText?: string;
+  onOpenEarlyPayment?: () => void;
+  onLockedStageClick?: (stage: StageItem) => void;
   onContinueTask?: () => void;
   onViewTaskDetails?: () => void;
   onViewAllTeamUpdates?: () => void;
@@ -35,6 +41,7 @@ interface WorkExperienceOverviewProps {
 
 export default function WorkExperienceOverview({
   userName = "there",
+  isEmpty = true,
   points = 0,
   streakDays = 0,
   overallCompletion = 0,
@@ -43,6 +50,10 @@ export default function WorkExperienceOverview({
   currentStageDetails = null,
   recentActivity = [],
   teamUpdates = [],
+  showEarlyPaymentBanner = false,
+  earlyDiscountPriceText,
+  onOpenEarlyPayment,
+  onLockedStageClick,
   onContinueTask,
   onViewTaskDetails,
   onViewAllTeamUpdates,
@@ -59,14 +70,30 @@ export default function WorkExperienceOverview({
   return (
     <div className="w-full flex flex-col gap-8 font-inter">
       {/* Welcome Greeting */}
-      <div className="flex flex-col gap-1">
-        <h2 className="text-xl md:text-[22px] font-bold text-[#1D1348] tracking-tight flex items-center gap-2">
-          <span>{`Welcome, ${userName}`}</span>
-          <span>👋</span>
-        </h2>
-        <p className="text-xs md:text-sm text-[#3A3A3C]">
-          Your workspace is ready. Start an experience to bring it to life.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex flex-col gap-1">
+          <h2 className="text-xl md:text-[22px] font-bold text-[#1D1348] tracking-tight flex items-center gap-2">
+            <span>{`Welcome, ${userName}`}</span>
+            <span>👋</span>
+          </h2>
+          <p className="text-xs md:text-sm text-[#3A3A3C]">
+            {isEmpty
+              ? "Your workspace is ready. Start an experience to bring it to life."
+              : "Here’s an overview of your progress and what’s next."}
+          </p>
+        </div>
+
+        {showEarlyPaymentBanner && onOpenEarlyPayment && (
+          <Button
+            type="button"
+            onPress={onOpenEarlyPayment}
+            startContent={<RiFlashlightFill size={16} />}
+            className="bg-[#F2F4FF] hover:bg-[#EEF0FF] border border-[#EEF0FF] text-[#5160E7] rounded-full px-5 py-2.5 text-xs sm:text-sm font-semibold shadow-xs transition-colors h-auto min-h-[40px] w-fit"
+          >
+            Pay Early &amp; Save 10%
+            {earlyDiscountPriceText ? ` (${earlyDiscountPriceText})` : ""}
+          </Button>
+        )}
       </div>
 
       {/* 2-Column Responsive Grid */}
@@ -114,13 +141,16 @@ export default function WorkExperienceOverview({
               {displayStages.map((stage) => {
                 const isCompleted = stage.status === "completed";
                 const isCurrent = stage.status === "current";
+                const isLocked = stage.status === "locked";
 
-                return (
-                  <div key={stage.id} className="flex items-center gap-2.5 text-xs sm:text-sm">
+                const content = (
+                  <>
                     {isCompleted ? (
                       <RiCheckboxCircleFill size={18} className="text-[#10B981] shrink-0" />
                     ) : isCurrent ? (
                       <RiRecordCircleFill size={18} className="text-[#4F46E5] shrink-0" />
+                    ) : isLocked ? (
+                      <RiLock2Line size={17} className="text-[#64748B] shrink-0" />
                     ) : (
                       <RiRadioButtonLine size={18} className="text-gray-300 shrink-0" />
                     )}
@@ -131,6 +161,8 @@ export default function WorkExperienceOverview({
                           ? "text-[#1C1C1E] font-medium"
                           : isCurrent
                           ? "text-[#1C1C1E] font-semibold"
+                          : isLocked
+                          ? "text-[#64748B]"
                           : "text-[#3A3A3C]"
                       }`}
                     >
@@ -142,6 +174,35 @@ export default function WorkExperienceOverview({
                         Current
                       </span>
                     )}
+
+                    {isLocked && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-xl text-[11px] font-medium bg-gray-100 text-[#64748B] shrink-0 ml-auto sm:ml-2">
+                        <RiLock2Line size={11} />
+                        <span>Locked</span>
+                      </span>
+                    )}
+                  </>
+                );
+
+                if (isLocked && onLockedStageClick) {
+                  return (
+                    <button
+                      key={stage.stageId || stage.id}
+                      type="button"
+                      onClick={() => onLockedStageClick(stage)}
+                      className="flex items-center gap-2.5 text-xs sm:text-sm text-left hover:bg-[#F2F4FF]/50 rounded-lg px-1.5 py-1 -mx-1.5 transition-colors cursor-pointer"
+                    >
+                      {content}
+                    </button>
+                  );
+                }
+
+                return (
+                  <div
+                    key={stage.stageId || stage.id}
+                    className="flex items-center gap-2.5 text-xs sm:text-sm"
+                  >
+                    {content}
                   </div>
                 );
               })}
@@ -182,7 +243,9 @@ export default function WorkExperienceOverview({
           </div>
 
           <p className="text-xs md:text-sm text-[#3A3A3C] mt-4">
-            Complete your first task to earn points and start a streak.
+            {isEmpty
+              ? "Complete your first task to earn points and start a streak."
+              : "Keep completing your tasks and standups to grow your streak."}
           </p>
         </div>
 
