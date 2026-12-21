@@ -1,19 +1,31 @@
 "use client";
 
-import React from "react";
-import { useParams } from "next/navigation";
+import React, { Suspense } from "react";
+import { useParams, useSearchParams } from "next/navigation";
 import { WorkTaskSubmission } from "@/components/workexperience";
 
-export default function WorkTaskSubmissionPage() {
+function WorkTaskSubmissionContent() {
   const params = useParams();
-  const workexperienceId = (params?.workexperienceId as string) || "product-design";
+  const searchParams = useSearchParams();
+  const workexperienceId =
+    (params?.workexperienceId as string) || "product-design";
   const workId = (params?.workId as string) || "task-1";
+  const submissionId = searchParams?.get("submissionId") || undefined;
 
   return (
     <WorkTaskSubmission
       workexperienceId={workexperienceId}
       workId={workId}
-      isResubmit={false}
+      submissionId={submissionId}
+      isResubmit={Boolean(submissionId)}
     />
+  );
+}
+
+export default function WorkTaskSubmissionPage() {
+  return (
+    <Suspense fallback={null}>
+      <WorkTaskSubmissionContent />
+    </Suspense>
   );
 }

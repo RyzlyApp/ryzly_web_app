@@ -7,10 +7,11 @@ import {
   WorkExperienceTabs,
   SwitchExperienceModal,
   ChangeIndustryModal,
+  EarlyPaymentDiscountModal,
   EnrolledExperience,
 } from "@/components/workexperience";
 import {
-  useSingleWorkExperience,
+  useWorkExperienceProgress,
   usePublishedWorkExperience,
   deriveExperienceProgress,
   formatExperiencePrice,
@@ -30,13 +31,15 @@ export default function WorkExperienceDetailLayout({
   const [isSwitchModalOpen, setIsSwitchModalOpen] = useState(false);
   const [isChangeIndustryOpen, setIsChangeIndustryOpen] = useState(false);
   const [selectedIndustryOverride, setSelectedIndustryOverride] = useState<string | null>(null);
+  const [dismissedEarlyPayId, setDismissedEarlyPayId] = useState<string | null>(null);
 
-  const { data: experience } = useSingleWorkExperience(workexperienceId);
+  const { data: progressData } = useWorkExperienceProgress(workexperienceId);
   const { data: publishedExperiences } = usePublishedWorkExperience();
+  const experience = progressData?.workExperience ?? null;
 
   const progress = useMemo(
-    () => deriveExperienceProgress(experience),
-    [experience]
+    () => deriveExperienceProgress(progressData),
+    [progressData]
   );
 
   const experienceTitle = experience?.type?.name
@@ -124,6 +127,23 @@ export default function WorkExperienceDetailLayout({
         currentIndustryId={currentIndustry.toLowerCase()}
         accessFeeText={accessFeeText}
         onPaymentSuccess={(newIndustry) => setSelectedIndustryOverride(newIndustry)}
+      />
+
+      {/* Early-Bird 10% Discount Payment Modal — open until explicitly closed */}
+      <EarlyPaymentDiscountModal
+        isOpen={
+          progress.isEarlyPaymentEligible &&
+          dismissedEarlyPayId !== workexperienceId
+        }
+        onOpenChange={(open) => {
+          if (!open) {
+            setDismissedEarlyPayId(workexperienceId);
+          }
+        }}
+        workExperienceId={workexperienceId}
+        pricing={experience?.pricing}
+        onTryFirstStageFree={() => setDismissedEarlyPayId(workexperienceId)}
+        onPaymentSuccess={() => setDismissedEarlyPayId(workexperienceId)}
       />
     </div>
   );

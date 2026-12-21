@@ -1,3 +1,5 @@
+import type { StageProgress } from "@/helper/model/workExperience";
+
 export interface ProgramCardItem {
   id: string;
   _id?: string;
@@ -35,8 +37,10 @@ export interface WorkStageDetail {
 
 export interface StageItem {
   id: number;
+  stageId?: string;
   name: string;
-  status: "completed" | "current" | "upcoming";
+  status: "completed" | "current" | "upcoming" | "locked";
+  progress?: StageProgress;
 }
 
 export interface CurrentTask {

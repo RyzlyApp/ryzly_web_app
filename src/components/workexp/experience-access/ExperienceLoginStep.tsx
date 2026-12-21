@@ -50,9 +50,6 @@ export default function ExperienceLoginStep({
         >
           <FiArrowLeft size={16} />
         </button>
-        <span className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">
-          Step 1 of 2 • Login
-        </span>
       </div>
 
       <div className="text-left mb-6">

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
@@ -32,8 +32,11 @@ import {
 } from "@/components/workexp/track-detail/trackData";
 import {
   useSingleWorkExperience,
+  useWorkExperienceProgress,
+  deriveExperienceProgress,
   useSignedUrl,
 } from "@/hook/useWorkExperience";
+import { EarlyPaymentDiscountModal } from "../modals";
 
 const STAGE_ICONS = [
   RiUserLine,
@@ -74,10 +77,17 @@ export default function WorkExperienceOnboardingFlow({
   // Destination workspace route
   const workspaceUrl = `/dashboard/workexperience/${workexperienceId}`;
 
-  // Fetch live work experience by ID
+  // Fetch live work experience and progress by ID
   const isObjectId = /^[a-f\d]{24}$/i.test(workexperienceId || "");
   const { data: experienceData, isLoading: isExperienceLoading } =
     useSingleWorkExperience(isObjectId ? workexperienceId : undefined);
+  const { data: progressData } = useWorkExperienceProgress(
+    isObjectId ? workexperienceId : undefined
+  );
+  const progress = useMemo(
+    () => deriveExperienceProgress(progressData),
+    [progressData]
+  );
 
   const trackDetail = createTrackDetail(
     experienceData || getTrackDetail(workexperienceId)
@@ -89,6 +99,7 @@ export default function WorkExperienceOnboardingFlow({
   const heroImageSrc = signedCoverUrl || trackDetail.heroImage;
 
   const [activeSectionTab, setActiveSectionTab] = useState<string>("intro-who-is-this-for");
+  const [isEarlyPayModalOpen, setIsEarlyPayModalOpen] = useState(false);
 
   const gainItems = [
     trackDetail.whatTalents
@@ -160,8 +171,12 @@ export default function WorkExperienceOnboardingFlow({
     router.replace(`${pathname}?${params.toString()}`);
   };
 
-  // Advance to workplace dashboard
+  // Advance to workplace dashboard (offer early-bird 10% payment modal only if a stage is LOCKED and user is still on free stage)
   const handleFinishOnboarding = () => {
+    if (progress.isEarlyPaymentEligible) {
+      setIsEarlyPayModalOpen(true);
+      return;
+    }
     router.push(workspaceUrl);
   };
 
@@ -1015,6 +1030,20 @@ export default function WorkExperienceOnboardingFlow({
           </div>
         </div>
       )}
+
+      {/* Early-Bird 10% Discount Payment Modal */}
+      <EarlyPaymentDiscountModal
+        isOpen={isEarlyPayModalOpen}
+        onOpenChange={setIsEarlyPayModalOpen}
+        workExperienceId={
+          progressData?.workExperience?._id ||
+          experienceData?._id ||
+          workexperienceId
+        }
+        pricing={progressData?.workExperience?.pricing || experienceData?.pricing}
+        onTryFirstStageFree={() => router.push(workspaceUrl)}
+        onPaymentSuccess={() => router.push(workspaceUrl)}
+      />
     </div>
   );
 }

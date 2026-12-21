@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef } from "react";
+import React, { useMemo, useState, useRef } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import {
@@ -16,8 +16,15 @@ import {
   DropdownItem,
 } from "@heroui/react";
 import { ProgramCardItem } from "../types";
-import { usePublishedWorkExperience, useSignedUrl } from "@/hook/useWorkExperience";
-import { IPublishedWorkExperience } from "@/helper/model/workExperience";
+import {
+  usePublishedWorkExperience,
+  useJoinedWorkExperiences,
+  useSignedUrl,
+} from "@/hook/useWorkExperience";
+import {
+  IJoinedWorkExperience,
+  IPublishedWorkExperience,
+} from "@/helper/model/workExperience";
 import { ITrack } from "@/helper/model/interest";
 import { useFetchData } from "@/hook/useFetchData";
 
@@ -39,28 +46,11 @@ function ProgramCard({
   isUserExperience?: boolean;
 }) {
   const { data: signedCoverUrl } = useSignedUrl(program.coverImage);
-  const imageSrc = signedCoverUrl
+  const imageSrc = signedCoverUrl || program.image;
 
-  // Check enrollment / started status
-  const isStartedOrPaid =
-    Boolean(isUserExperience) ||
-    program.status === "ongoing" ||
-    (typeof window !== "undefined" &&
-      (() => {
-        try {
-          const raw = localStorage.getItem("ryzly_enrolled_tracks");
-          const enrolled: string[] = raw ? JSON.parse(raw) : [];
-          return (
-            enrolled.includes(program.id) ||
-            (program._id ? enrolled.includes(program._id) : false)
-          );
-        } catch {
-          return false;
-        }
-      })());
-
+  const isJoined = Boolean(isUserExperience);
   const expId = program.id || program._id || "";
-  const targetUrl = isStartedOrPaid
+  const targetUrl = isJoined
     ? `/dashboard/workexperience/${expId}`
     : `/dashboard/workexperience/${expId}/onboarding`;
 
@@ -68,12 +58,14 @@ function ProgramCard({
     <div className="bg-white rounded-2xl border border-gray-100 p-4 sm:p-5 flex flex-col justify-between h-full shadow-[0_2px_8px_rgba(0,0,0,0.03)] hover:shadow-md transition-all duration-200">
       {/* Top Banner Image */}
       <div className="relative w-full aspect-[16/7] rounded-xl overflow-hidden bg-gray-100 mb-4 shrink-0">
-        <Image
-          src={imageSrc!}
-          alt={program.title}
-          fill
-          className="object-cover"
-        />
+        {imageSrc && (
+          <Image
+            src={imageSrc}
+            alt={program.title}
+            fill
+            className="object-cover"
+          />
+        )}
       </div>
 
       {/* 3 Pills Row */}
@@ -109,12 +101,36 @@ function ProgramCard({
           href={targetUrl}
           className="inline-flex items-center justify-center bg-[#5160E7] hover:bg-[#4352D9] text-white text-xs sm:text-sm font-semibold rounded-full px-5 py-2 shadow-xs transition-colors cursor-pointer"
         >
-          View Program
+          {isJoined ? "Continue" : "View Program"}
         </Link>
       </div>
     </div>
   );
 }
+
+const mapExperienceToCardItem = (
+  exp: IPublishedWorkExperience,
+  status: ProgramCardItem["status"] = "available"
+): ProgramCardItem => ({
+  id: exp._id,
+  _id: exp._id,
+  title: exp.type?.name
+    ? `${exp.type.name} Work Experience`
+    : "Work Experience Track",
+  description:
+    exp.description ||
+    "Work on real tasks, build your portfolio and experience the design workflow in a real company setting.",
+  image: "/workexp/practicing_job.jpg",
+  coverImage: exp.coverImage,
+  industry: exp.industry?.name,
+  company: exp.company?.name?.trim(),
+  level: exp.level?.beginnerName || "Beginner",
+  priceText: exp.pricing?.price
+    ? `${exp.pricing.currency || "NGN"} ${exp.pricing.price.toLocaleString()}`
+    : "Free to Start",
+  status,
+  category: exp.type?.name || "Design",
+});
 
 interface WorkExperienceProgramsProps {
   programs?: ProgramCardItem[];
@@ -123,7 +139,10 @@ interface WorkExperienceProgramsProps {
 export default function WorkExperiencePrograms({
   programs: initialPrograms,
 }: WorkExperienceProgramsProps = {}) {
-  const { data: publishedExperiences, isLoading: isProgramsLoading } = usePublishedWorkExperience();
+  const { data: publishedExperiences, isLoading: isProgramsLoading } =
+    usePublishedWorkExperience();
+  const { data: joinedExperiences = [], isLoading: isJoinedLoading } =
+    useJoinedWorkExperiences();
   const { data: trackCategories } = useFetchData<ITrack[]>({
     endpoint: "/track/tracks",
     name: "tracks",
@@ -137,29 +156,34 @@ export default function WorkExperiencePrograms({
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [creatorFilter, setCreatorFilter] = useState<string>("Created by you");
 
-  // Populate purely from backend published experiences without dummy data
-  const activePrograms: ProgramCardItem[] =
-    initialPrograms ||
-    (publishedExperiences && publishedExperiences.length > 0
-      ? publishedExperiences.map((exp: IPublishedWorkExperience) => ({
-          id: exp._id,
-          _id: exp._id,
-          title: exp.type?.name
-            ? `${exp.type.name} Work Experience`
-            : "Work Experience Track",
-          description:
-            exp.description ||
-            "Work on real tasks, build your portfolio and experience the design workflow in a real company setting.",
-          image: "/workexp/practicing_job.jpg",
-          coverImage: exp.coverImage,
-          industry: exp.industry?.name,
-          company: exp.company?.name,
-          level: exp.level?.beginnerName || "Beginner",
-          priceText: exp.pricing?.price ? `${exp.pricing.currency || "NGN"} ${exp.pricing.price.toLocaleString()}` : "Free to Start",
-          status: "ongoing",
-          category: exp.type?.name || "Design",
-        }))
-      : []);
+  // Joined experiences for "Your Work Experiences" section strictly from GET /work-experience/joined
+  const joinedPrograms: ProgramCardItem[] = useMemo(
+    () =>
+      joinedExperiences.map((entry: IJoinedWorkExperience) =>
+        mapExperienceToCardItem(entry.workExperienceId, "ongoing")
+      ),
+    [joinedExperiences]
+  );
+
+  const joinedExperienceIds = useMemo(
+    () => new Set(joinedPrograms.map((item) => item.id)),
+    [joinedPrograms]
+  );
+
+  // All published experiences for the bottom catalog section
+  const activePrograms: ProgramCardItem[] = useMemo(
+    () =>
+      initialPrograms ||
+      (publishedExperiences && publishedExperiences.length > 0
+        ? publishedExperiences.map((exp: IPublishedWorkExperience) =>
+            mapExperienceToCardItem(
+              exp,
+              joinedExperienceIds.has(exp._id) ? "ongoing" : "available"
+            )
+          )
+        : []),
+    [initialPrograms, publishedExperiences, joinedExperienceIds]
+  );
 
   // Filter for category section
   const categoryFiltered = activePrograms.filter((p) => {
@@ -297,22 +321,19 @@ export default function WorkExperiencePrograms({
           </div>
         </div>
 
-        {/* Horizontal Carousel Container */}
-        {activePrograms.length > 0 ? (
+        {/* Horizontal Carousel Container — Joined Work Experiences only */}
+        {joinedPrograms.length > 0 ? (
           <div className="relative w-full">
             <div
               ref={carouselRef}
               className="w-full flex items-stretch gap-6 overflow-x-auto scrollbar-hide py-2 px-1"
             >
-              {activePrograms.map((program) => (
+              {joinedPrograms.map((program) => (
                 <div
                   key={`your-${program.id}`}
                   className="w-[300px] sm:w-[350px] shrink-0 flex flex-col"
                 >
-                  <ProgramCard
-                    program={program}
-                    isUserExperience={yourStatus === "ongoing"}
-                  />
+                  <ProgramCard program={program} isUserExperience={true} />
                 </div>
               ))}
             </div>
@@ -327,13 +348,13 @@ export default function WorkExperiencePrograms({
               <FiChevronRight size={18} />
             </button>
           </div>
-        ) : isProgramsLoading ? (
+        ) : isJoinedLoading ? (
           <div className="w-full flex items-center justify-center py-12 text-[#475467] text-sm">
             Loading your work experiences...
           </div>
         ) : (
           <div className="w-full bg-white rounded-2xl border border-gray-100 p-8 text-center text-[#475467] text-sm">
-            You do not have any work experiences yet.
+            You have not joined any work experiences yet.
           </div>
         )}
       </div>
@@ -378,7 +399,11 @@ export default function WorkExperiencePrograms({
         {categoryFiltered.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {categoryFiltered.map((program) => (
-              <ProgramCard key={`all-${program.id}`} program={program} />
+              <ProgramCard
+                key={`all-${program.id}`}
+                program={program}
+                isUserExperience={joinedExperienceIds.has(program.id)}
+              />
             ))}
           </div>
         ) : isProgramsLoading ? (

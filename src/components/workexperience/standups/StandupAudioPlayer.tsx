@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useRef, useEffect, useId } from "react";
+import WaveSurfer from "wavesurfer.js";
 import { RiPlayFill, RiPauseFill, RiDeleteBinLine } from "react-icons/ri";
 import { formatAudioDuration } from "@/hook/useVoiceRecorder";
 
@@ -14,37 +15,44 @@ interface StandupAudioPlayerProps {
 
 const AUDIO_PLAY_EVENT = "ryzly:standup-audio-play";
 
-const FALLBACK_WAVEFORM_HEIGHTS = [
-  12, 18, 24, 14, 20, 26, 16, 22, 10, 18, 26, 14, 20, 24, 12, 16, 22, 18, 12,
-  24, 16, 22,
+const FALLBACK_PEAKS = [
+  0.35, 0.58, 0.82, 0.45, 0.68, 0.92, 0.52, 0.74, 0.3, 0.6, 0.9, 0.48, 0.7,
+  0.84, 0.38, 0.55, 0.76, 0.62, 0.4, 0.82, 0.56, 0.72, 0.44, 0.64,
+  0.5, 0.78, 0.42, 0.88, 0.6, 0.36, 0.7, 0.48,
 ];
+
+const parseDurationSeconds = (durationStr?: string): number | null => {
+  if (!durationStr) return null;
+  const parts = durationStr.split(":").map((part) => Number(part));
+  if (parts.some((n) => Number.isNaN(n))) return null;
+  if (parts.length === 2) {
+    const total = parts[0] * 60 + parts[1];
+    return total > 0 ? total : null;
+  }
+  return null;
+};
 
 export default function StandupAudioPlayer({
   src,
-  duration = "0:42",
+  duration,
   peaks,
   onDelete,
   className = "",
 }: StandupAudioPlayerProps) {
   const playerId = useId();
-  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const wavesurferRef = useRef<WaveSurfer | null>(null);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [audioDuration, setAudioDuration] = useState<number>(0);
 
-  const waveformHeights =
-    peaks && peaks.length > 0
-      ? peaks.map((p) => Math.round(8 + Math.min(1, Math.max(0.15, p)) * 18))
-      : FALLBACK_WAVEFORM_HEIGHTS;
-
   // Pause this player if another StandupAudioPlayer starts playing
   useEffect(() => {
     const handleOtherPlay = (event: Event) => {
       const customEvent = event as CustomEvent<string>;
-      if (customEvent.detail !== playerId && audioRef.current) {
-        audioRef.current.pause();
-        setIsPlaying(false);
+      if (customEvent.detail !== playerId && wavesurferRef.current) {
+        wavesurferRef.current.pause();
       }
     };
 
@@ -54,97 +62,189 @@ export default function StandupAudioPlayer({
     };
   }, [playerId]);
 
-  // Reset state whenever src changes & clean up audio on unmount
+  // Mount and manage WaveSurfer lifecycle whenever src or container changes
   useEffect(() => {
+    const container = containerRef.current;
+    if (!container || !src) {
+      setIsPlaying(false);
+      setCurrentTime(0);
+      setAudioDuration(0);
+      return;
+    }
+
+    let isCancelled = false;
+    let fallbackAudioEl: HTMLAudioElement | null = null;
+    let removeFallbackListeners: (() => void) | null = null;
+    let activeWs: WaveSurfer | null = null;
+
     setIsPlaying(false);
     setCurrentTime(0);
     setAudioDuration(0);
 
-    const audio = audioRef.current;
-    return () => {
-      if (audio) {
-        audio.pause();
-      }
+    const parsedFallbackDuration = parseDurationSeconds(duration) || 30;
+    const waveOptions = {
+      waveColor: "#C7CEFB",
+      progressColor: "#5160E7",
+      cursorWidth: 0,
+      barWidth: 3,
+      barGap: 3,
+      barRadius: 999,
+      barMinHeight: 4,
+      height: 28,
+      normalize: true,
+      dragToSeek: true,
     };
-  }, [src]);
 
-  const togglePlayback = async () => {
-    const audio = audioRef.current;
-    if (!src || !audio) {
-      // Backwards-compatible fallback when rendered without a real audio src
+    const bindEvents = (ws: WaveSurfer, allowMediaFallback: boolean) => {
+      ws.on("ready", (dur: number) => {
+        if (isCancelled) return;
+        if (Number.isFinite(dur) && dur > 0) {
+          setAudioDuration(dur);
+        }
+      });
+
+      ws.on("decode", (dur: number) => {
+        if (isCancelled) return;
+        if (Number.isFinite(dur) && dur > 0) {
+          setAudioDuration(dur);
+        }
+      });
+
+      ws.on("play", () => {
+        if (isCancelled) return;
+        window.dispatchEvent(
+          new CustomEvent(AUDIO_PLAY_EVENT, { detail: playerId })
+        );
+        setIsPlaying(true);
+      });
+
+      ws.on("pause", () => {
+        if (isCancelled) return;
+        setIsPlaying(false);
+      });
+
+      ws.on("timeupdate", (time: number) => {
+        if (isCancelled) return;
+        setCurrentTime(time);
+        const dur = ws.getDuration();
+        if (Number.isFinite(dur) && dur > 0) {
+          setAudioDuration((prev) => (prev === 0 ? dur : prev));
+        }
+      });
+
+      ws.on("finish", () => {
+        if (isCancelled) return;
+        setIsPlaying(false);
+        setCurrentTime(0);
+      });
+
+      ws.on("error", () => {
+        if (isCancelled || !allowMediaFallback) return;
+
+        // Graceful fallback if remote S3 URL restricts fetch() via CORS
+        try {
+          ws.destroy();
+        } catch {
+          // Ignore destroy errors during fallback switch
+        }
+        container.innerHTML = "";
+
+        const audio = document.createElement("audio");
+        audio.src = src;
+        audio.preload = "metadata";
+        fallbackAudioEl = audio;
+
+        const resolvedPeaks =
+          peaks && peaks.length > 0 ? peaks : FALLBACK_PEAKS;
+
+        const fallbackWs = WaveSurfer.create({
+          container,
+          media: audio,
+          peaks: [resolvedPeaks],
+          duration: parsedFallbackDuration,
+          ...waveOptions,
+        });
+
+        const syncRealDuration = () => {
+          if (isCancelled) return;
+          const realDur = audio.duration;
+          if (Number.isFinite(realDur) && realDur > 0) {
+            setAudioDuration(realDur);
+            fallbackWs.setOptions({ duration: realDur });
+          }
+        };
+
+        audio.addEventListener("loadedmetadata", syncRealDuration);
+        audio.addEventListener("durationchange", syncRealDuration);
+        removeFallbackListeners = () => {
+          audio.removeEventListener("loadedmetadata", syncRealDuration);
+          audio.removeEventListener("durationchange", syncRealDuration);
+        };
+
+        activeWs = fallbackWs;
+        wavesurferRef.current = fallbackWs;
+        bindEvents(fallbackWs, false);
+      });
+    };
+
+    // Decode the actual audio stream directly so WaveSurfer renders true audio bars
+    const ws = WaveSurfer.create({
+      container,
+      url: src,
+      ...waveOptions,
+    });
+
+    activeWs = ws;
+    wavesurferRef.current = ws;
+    bindEvents(ws, true);
+
+    return () => {
+      isCancelled = true;
+      if (removeFallbackListeners) {
+        removeFallbackListeners();
+        removeFallbackListeners = null;
+      }
+      if (fallbackAudioEl) {
+        fallbackAudioEl.pause();
+        fallbackAudioEl.src = "";
+        fallbackAudioEl = null;
+      }
+      if (activeWs) {
+        try {
+          activeWs.destroy();
+        } catch {
+          // Ignore AbortError on React StrictMode cleanup
+        }
+        activeWs = null;
+      }
+      wavesurferRef.current = null;
+    };
+  }, [src, peaks, duration, playerId]);
+
+  const togglePlayback = () => {
+    const ws = wavesurferRef.current;
+    if (!src || !ws) {
       setIsPlaying((prev) => !prev);
       return;
     }
 
-    if (isPlaying) {
-      audio.pause();
+    ws.playPause().catch(() => {
       setIsPlaying(false);
-      return;
-    }
-
-    window.dispatchEvent(new CustomEvent(AUDIO_PLAY_EVENT, { detail: playerId }));
-    try {
-      await audio.play();
-      setIsPlaying(true);
-    } catch {
-      setIsPlaying(false);
-    }
+    });
   };
-
-  const handleSeek = (barIndex: number) => {
-    const audio = audioRef.current;
-    if (!src || !audio || !audioDuration || !Number.isFinite(audioDuration)) {
-      return;
-    }
-    const ratio = barIndex / waveformHeights.length;
-    const targetTime = ratio * audioDuration;
-    audio.currentTime = targetTime;
-    setCurrentTime(targetTime);
-  };
-
-  const progressRatio =
-    audioDuration > 0 && Number.isFinite(audioDuration)
-      ? Math.min(1, currentTime / audioDuration)
-      : 0;
 
   const displayTime =
     src && (isPlaying || currentTime > 0)
       ? formatAudioDuration(currentTime)
       : src && audioDuration > 0 && Number.isFinite(audioDuration)
       ? formatAudioDuration(audioDuration)
-      : duration;
+      : duration || (src ? "0:00" : "0:42");
 
   return (
     <div
-      className={`bg-[#F2F4FF] rounded-2xl p-3 sm:p-3.5 flex items-center justify-between transition-all ${className}`}
+      className={`bg-[#F2F4FF] rounded-2xl p-3 sm:p-3.5 flex items-center justify-between gap-3 transition-all ${className}`}
     >
-      {src && (
-        <audio
-          ref={audioRef}
-          src={src}
-          preload="metadata"
-          onLoadedMetadata={(e) => {
-            const dur = e.currentTarget.duration;
-            if (Number.isFinite(dur) && dur > 0) {
-              setAudioDuration(dur);
-            }
-          }}
-          onTimeUpdate={(e) => {
-            setCurrentTime(e.currentTarget.currentTime);
-            const dur = e.currentTarget.duration;
-            if (Number.isFinite(dur) && dur > 0 && audioDuration === 0) {
-              setAudioDuration(dur);
-            }
-          }}
-          onEnded={() => {
-            setIsPlaying(false);
-            setCurrentTime(0);
-          }}
-          onPause={() => setIsPlaying(false)}
-        />
-      )}
-
-      <div className="flex items-center gap-3 sm:gap-4 overflow-hidden">
+      <div className="flex items-center gap-3 sm:gap-4 flex-1 min-w-0">
         {/* Circular Play / Pause Button */}
         <button
           type="button"
@@ -159,42 +259,31 @@ export default function StandupAudioPlayer({
           )}
         </button>
 
-        {/* Interactive Waveform Bars */}
-        <div
-          className="flex items-center gap-1 sm:gap-1.5 h-7 overflow-hidden"
-          role="group"
-          aria-label="Audio waveform"
-        >
-          {waveformHeights.map((h, i) => {
-            const barRatio = (i + 1) / waveformHeights.length;
-            const hasStarted = Boolean(src) && (isPlaying || currentTime > 0);
-            const isPlayed = !hasStarted || barRatio <= progressRatio + 0.04;
-
-            return (
-              <button
+        {/* WaveSurfer Waveform Container */}
+        {src ? (
+          <div
+            ref={containerRef}
+            className="flex-1 min-w-0 w-full min-h-[28px] cursor-pointer"
+            aria-label="Audio waveform"
+          />
+        ) : (
+          <div
+            className="flex items-center gap-1 sm:gap-1.5 h-7 overflow-hidden"
+            aria-label="Audio waveform"
+          >
+            {FALLBACK_PEAKS.map((p, i) => (
+              <span
                 key={i}
-                type="button"
-                onClick={() => handleSeek(i)}
-                disabled={!src}
-                aria-label={`Seek audio to ${Math.round(
-                  (i / waveformHeights.length) * 100
-                )}%`}
-                style={{ height: `${h}px` }}
-                className={`w-1 rounded-full transition-all duration-150 ${
-                  src ? "cursor-pointer" : "cursor-default"
-                } ${
-                  isPlayed
-                    ? "bg-[#5160E7]"
-                    : "bg-[#5160E7]/30 hover:bg-[#5160E7]/55"
-                }`}
+                style={{ height: `${Math.round(8 + p * 18)}px` }}
+                className="w-1 rounded-full bg-[#5160E7]"
               />
-            );
-          })}
-        </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Right: Timestamp & Optional Delete Button */}
-      <div className="flex items-center gap-3 shrink-0 ml-2">
+      <div className="flex items-center gap-3 shrink-0">
         <span className="text-xs sm:text-sm font-medium text-[#3A3A3C] tabular-nums">
           {displayTime}
         </span>
@@ -203,9 +292,7 @@ export default function StandupAudioPlayer({
           <button
             type="button"
             onClick={() => {
-              if (audioRef.current) {
-                audioRef.current.pause();
-              }
+              wavesurferRef.current?.pause();
               setIsPlaying(false);
               onDelete();
             }}

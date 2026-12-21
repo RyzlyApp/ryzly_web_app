@@ -9,39 +9,87 @@ import {
   RiFileTextLine,
   RiExternalLinkLine,
 } from "react-icons/ri";
-import { FaFigma } from "react-icons/fa6";
+import { IWorkExperienceTaskResource } from "@/helper/model/workExperience";
+import { fetchSignedUrl } from "@/hook/useWorkExperience";
 
 interface WorkTaskSidebarProps {
-  status?: "in_progress" | "completed" | "due" | "needs_improvement";
+  status?:
+    | "in_progress"
+    | "completed"
+    | "due"
+    | "needs_improvement"
+    | "pending_review"
+    | "pending";
   statusText?: string;
   dueText?: string;
   estimatedHours?: string;
+  resources?: Array<string | IWorkExperienceTaskResource>;
   workexperienceId?: string;
   workId?: string;
 }
 
+const normalizeResource = (
+  item: string | IWorkExperienceTaskResource,
+  idx: number
+): { id: string; label: string; target: string } => {
+  if (typeof item === "string") {
+    const fileName = item.split("/").pop() || `Resource ${idx + 1}`;
+    return { id: `${idx}-${item}`, label: fileName, target: item };
+  }
+  const target = item.url || item.link || item.file || item.key || "";
+  const label =
+    item.title ||
+    item.name ||
+    (target ? target.split("/").pop() || `Resource ${idx + 1}` : `Resource ${idx + 1}`);
+  return {
+    id: item._id || item.id || `${idx}-${label}`,
+    label,
+    target,
+  };
+};
+
 export default function WorkTaskSidebar({
   status = "in_progress",
   statusText,
-  dueText = "Due in 2 days",
-  estimatedHours = "4–6 hours",
+  dueText,
+  estimatedHours,
+  resources = [],
   workexperienceId,
 }: WorkTaskSidebarProps) {
   const isCompleted = status === "completed";
   const isNeedsImprovement = status === "needs_improvement";
+  const isPendingReview = status === "pending_review";
+  const isPending = status === "pending";
+
   const displayStatus =
     statusText ||
     (isCompleted
-      ? "Completed"
+      ? "Passed"
       : isNeedsImprovement
       ? "Needs Improvement"
+      : isPendingReview
+      ? "Pending Review"
+      : isPending
+      ? "Pending"
       : "In Progress");
 
   const badgeClass = isCompleted
     ? "bg-[#E8FAF0] text-[#10B981]"
     : isNeedsImprovement
     ? "bg-[#FFFBEB] text-[#B54708] border border-[#FEF3C7]"
+    : isPending
+    ? "bg-gray-100 text-[#64748B]"
     : "bg-[#F2F4FF] text-[#5160E7]";
+
+  const normalizedResources = resources.map(normalizeResource);
+
+  const handleOpenResource = async (target: string) => {
+    if (!target) return;
+    const resolvedUrl = await fetchSignedUrl(target);
+    if (resolvedUrl) {
+      window.open(resolvedUrl, "_blank", "noopener,noreferrer");
+    }
+  };
 
   return (
     <div className="w-full flex flex-col gap-6 font-inter">
@@ -64,13 +112,19 @@ export default function WorkTaskSidebar({
         <div className="flex flex-col gap-2.5">
           <div className="bg-[#F2F4FF] rounded-xl p-3 flex items-center gap-2.5 text-xs font-medium text-[#1D1348]">
             <RiCalendarLine size={16} className="text-[#5160E7] shrink-0" />
-            <span>{isCompleted || isNeedsImprovement ? "Submitted" : dueText}</span>
+            <span>
+              {isCompleted || isNeedsImprovement || isPendingReview
+                ? "Submitted"
+                : dueText || "Self-paced"}
+            </span>
           </div>
 
-          <div className="flex items-center gap-2 text-xs text-[#475467] px-1">
-            <RiTimeLine size={15} className="text-[#64748B] shrink-0" />
-            <span>Estimated time: {estimatedHours}</span>
-          </div>
+          {estimatedHours && (
+            <div className="flex items-center gap-2 text-xs text-[#475467] px-1">
+              <RiTimeLine size={15} className="text-[#64748B] shrink-0" />
+              <span>Estimated time: {estimatedHours}</span>
+            </div>
+          )}
         </div>
       </div>
 
@@ -78,49 +132,42 @@ export default function WorkTaskSidebar({
       <div className="bg-white rounded-3xl border border-gray-100 p-5 sm:p-6 flex flex-col gap-4 shadow-xs">
         <div className="flex items-center justify-between">
           <h3 className="text-sm sm:text-base font-semibold text-[#1D1348]">Resources</h3>
-          <span className="text-xs text-[#64748B] font-medium">3 resources</span>
+          <span className="text-xs text-[#64748B] font-medium">
+            {normalizedResources.length}{" "}
+            {normalizedResources.length === 1 ? "resource" : "resources"}
+          </span>
         </div>
 
-        <div className="flex flex-col divide-y divide-gray-50">
-          <a
-            href="#user-research"
-            className="py-2.5 flex items-center justify-between text-xs sm:text-sm font-medium text-[#1C1C1E] hover:text-[#5160E7] transition-colors group first:pt-0"
-          >
-            <div className="flex items-center gap-2.5">
-              <div className="w-6 h-6 rounded-md bg-[#F2F4FF] text-[#5160E7] flex items-center justify-center shrink-0">
-                <RiFileTextLine size={14} />
-              </div>
-              <span className="truncate">User research summary</span>
-            </div>
-            <RiExternalLinkLine size={14} className="text-[#64748B] group-hover:text-[#5160E7] shrink-0" />
-          </a>
-
-          <a
-            href="#design-file"
-            className="py-2.5 flex items-center justify-between text-xs sm:text-sm font-medium text-[#1C1C1E] hover:text-[#5160E7] transition-colors group"
-          >
-            <div className="flex items-center gap-2.5">
-              <div className="w-6 h-6 rounded-md bg-purple-50 text-purple-600 flex items-center justify-center shrink-0">
-                <FaFigma size={13} />
-              </div>
-              <span className="truncate">Design file (Figma)</span>
-            </div>
-            <RiExternalLinkLine size={14} className="text-[#64748B] group-hover:text-[#5160E7] shrink-0" />
-          </a>
-
-          <a
-            href="#prd"
-            className="py-2.5 flex items-center justify-between text-xs sm:text-sm font-medium text-[#1C1C1E] hover:text-[#5160E7] transition-colors group last:pb-0"
-          >
-            <div className="flex items-center gap-2.5">
-              <div className="w-6 h-6 rounded-md bg-[#F2F4FF] text-[#5160E7] flex items-center justify-center shrink-0">
-                <RiFileTextLine size={14} />
-              </div>
-              <span className="truncate">Product requirements (PRD)</span>
-            </div>
-            <RiExternalLinkLine size={14} className="text-[#64748B] group-hover:text-[#5160E7] shrink-0" />
-          </a>
-        </div>
+        {normalizedResources.length === 0 ? (
+          <p className="text-xs text-[#475467]">
+            No resources attached to this task yet.
+          </p>
+        ) : (
+          <div className="flex flex-col divide-y divide-gray-50">
+            {normalizedResources.map((res) => (
+              <button
+                key={res.id}
+                type="button"
+                onClick={() => handleOpenResource(res.target)}
+                disabled={!res.target}
+                className="w-full py-2.5 flex items-center justify-between text-xs sm:text-sm font-medium text-[#1C1C1E] hover:text-[#5160E7] transition-colors group first:pt-0 last:pb-0 text-left cursor-pointer disabled:cursor-default"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-6 h-6 rounded-md bg-[#F2F4FF] text-[#5160E7] flex items-center justify-center shrink-0">
+                    <RiFileTextLine size={14} />
+                  </div>
+                  <span className="truncate">{res.label}</span>
+                </div>
+                {res.target && (
+                  <RiExternalLinkLine
+                    size={14}
+                    className="text-[#64748B] group-hover:text-[#5160E7] shrink-0 ml-2"
+                  />
+                )}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* 3. Team Discussion Card */}
@@ -152,7 +199,7 @@ export default function WorkTaskSidebar({
                 <span className="text-[11px] text-[#3A3A3C]">2h ago</span>
               </div>
               <p className="text-xs text-[#3A3A3C] leading-relaxed">
-                I've shared the updated user feedback in Resources. It highlights a few areas we should improve in the next iteration.
+                I&apos;ve shared the updated user feedback in Resources. It highlights a few areas we should improve in the next iteration.
               </p>
             </div>
           </div>
