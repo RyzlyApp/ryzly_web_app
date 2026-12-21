@@ -1,11 +1,15 @@
 export const ENDPOINTS = {
   chats: {
     chat: "/chat",
+    get_work_experience_chats: "/chat/work-experience",
     get_chat_by_id: (id: string) => `/chat/${id}`,
     get_chat_by_challenge_id: (challengeId: string) =>
       `/chat/challenge/${challengeId}`,
+    get_chat_by_type_id: (typeId: string, chatType: string) =>
+      `/chat/${typeId}/${chatType}`,
     delete_chat_message: (messageId: string) => `/chat/message/${messageId}`,
     get_chat_messages: (chatId: string) => `/chat/${chatId}/messages/`,
+    send_message: "/chat/message",
     delete_chat: (chatId: string) => `/chat/${chatId}`,
   },
   payment: {
