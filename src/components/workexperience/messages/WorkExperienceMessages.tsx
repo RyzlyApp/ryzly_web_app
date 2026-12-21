@@ -50,6 +50,7 @@ export default function WorkExperienceMessages({
   const [loadingChats, setLoadingChats] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [sending, setSending] = useState(false);
   const [showScrollButton, setShowScrollButton] = useState(false);
 
   const {
@@ -132,7 +133,22 @@ export default function WorkExperienceMessages({
         }
       }
 
-      const uniqueList = uniqBy(list, "_id");
+      const deduped = uniqBy(list, "_id");
+      // Keep only one WORK_EXPERIENCE team chat (prefer matching workexperienceId)
+      const matchingTeamChat =
+        deduped.find(
+          (c) =>
+            c.chatType === CHAT_TYPE.WORK_EXPERIENCE &&
+            c.typeId === workexperienceId
+        ) || deduped.find((c) => c.chatType === CHAT_TYPE.WORK_EXPERIENCE);
+
+      const directChats = deduped.filter(
+        (c) => c.chatType !== CHAT_TYPE.WORK_EXPERIENCE
+      );
+      const uniqueList = matchingTeamChat
+        ? [matchingTeamChat, ...directChats]
+        : directChats;
+
       setConversations(uniqueList);
 
       // Select team chat by default, or first available chat
@@ -356,6 +372,7 @@ export default function WorkExperienceMessages({
       mentions,
     };
 
+    setSending(true);
     try {
       if (selectedFile.length > 0) {
         const formData = new FormData();
@@ -407,6 +424,8 @@ export default function WorkExperienceMessages({
       });
     } catch (err) {
       console.error("Failed to send message:", err);
+    } finally {
+      setSending(false);
     }
   };
 
@@ -755,6 +774,9 @@ export default function WorkExperienceMessages({
         <div className="shrink-0 w-full border-t border-gray-100 py-2.5 sm:py-3 px-3 sm:px-5 bg-white">
           <ChatInputBar
             disabled={!chat?._id}
+            isSending={sending}
+            selectedFiles={selectedFile}
+            onFilesChange={setSelectedFile}
             onSendMessage={handleSendMessage}
           />
         </div>

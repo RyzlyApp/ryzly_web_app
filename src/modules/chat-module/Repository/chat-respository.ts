@@ -144,6 +144,22 @@ export class ChatRepository extends BaseRepository {
 
     return response.data as GeneralResponse<{ url: string }>;
   }
+
+  public async uploadFiles(
+    payload: RepositoryPayload<FormData, Record<string, never>>
+  ): Promise<GeneralResponse<string[]>> {
+    const response = await this.httpClient.post(
+      this.fileUploadEndpoint.upload_files,
+      payload.body,
+      {
+        headers: {
+          "Content-Type": "multipart/form-data",
+        },
+      }
+    );
+
+    return response.data as GeneralResponse<string[]>;
+  }
 }
 
 // export as a singleton

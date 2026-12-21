@@ -1,11 +1,10 @@
 "use client"
-import { CustomImage } from "@/components/custom";
 import { AutoLinkMessage, ModalLayout } from "@/components/shared";
 import { dateFormat, timeFormat } from "@/helper/utils/dateFormat";
 import { isSameDate } from "@/helper/utils/issameDataTime";
 import { Avatar } from "@heroui/react";
 import { useRouter } from "next/navigation";
-import { MessageSquareReply, Trash2 } from "lucide-react";
+import { FileText, MessageSquareReply, Trash2 } from "lucide-react";
 import React from "react";
 import useChatHook from "@/modules/chat-module/hooks/useChatHook";
 import { MessageModel } from "@/modules/chat-module/models/Message-model";
@@ -119,21 +118,57 @@ export default function ChatCard({
                 </div>
               )}
               {item?.files?.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setImagePreviewSrc(item?.files[0]);
-                    setImagePreviewOpen(true);
-                  }}
-                  className=" w-full h-[150px] cursor-zoom-in "
-                >
-                  <CustomImage
-                    src={item?.files[0]}
-                    alt="attachment"
-                    fillContainer
-                    style={{ borderRadius: "8px" }}
-                  />
-                </button>
+                <div className="flex flex-col gap-2 mb-1">
+                  {item.files.map((fileUrl, fileIdx) => {
+                    const cleanUrl = fileUrl.split("?")[0];
+                    const fileName = decodeURIComponent(
+                      cleanUrl.split("/").pop() || "Attachment"
+                    );
+                    const isDoc =
+                      /\.(pdf|docx?|xlsx?|pptx?|txt|csv|zip|rar)$/i.test(
+                        cleanUrl
+                      );
+
+                    if (isDoc) {
+                      return (
+                        <a
+                          key={`${fileUrl}-${fileIdx}`}
+                          href={fileUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-medium transition-colors ${
+                            self
+                              ? "bg-white/15 border-white/25 text-white hover:bg-white/25"
+                              : "bg-white border-gray-200 text-[#1C1C1E] hover:bg-gray-50"
+                          }`}
+                        >
+                          <FileText className="w-4 h-4 shrink-0" />
+                          <span className="truncate max-w-[200px]">
+                            {fileName}
+                          </span>
+                        </a>
+                      );
+                    }
+
+                    return (
+                      <button
+                        key={`${fileUrl}-${fileIdx}`}
+                        type="button"
+                        onClick={() => {
+                          setImagePreviewSrc(fileUrl);
+                          setImagePreviewOpen(true);
+                        }}
+                        className="relative block w-full h-[180px] rounded-xl overflow-hidden cursor-zoom-in bg-black/5"
+                      >
+                        <img
+                          src={fileUrl}
+                          alt={fileName || "attachment"}
+                          className="w-full h-full object-cover rounded-xl"
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
               )}
               <AutoLinkMessage text={item?.message} self={self} />
             </div>
