@@ -39,7 +39,7 @@ export default function ExperienceOtpStep({
   return (
     <div className="w-full flex flex-col items-center text-center font-figtree">
       {/* Back button */}
-      <div className="w-full flex items-center justify-between mb-4">
+      <div className="w-full flex items-center justify-between mb-0">
         <button
           type="button"
           onClick={onBack}
@@ -48,9 +48,6 @@ export default function ExperienceOtpStep({
         >
           <FiArrowLeft size={16} />
         </button>
-        <span className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">
-          Step 2 of 2 • Verification
-        </span>
         <div className="w-8" />
       </div>
 
@@ -68,9 +65,9 @@ export default function ExperienceOtpStep({
         <span className="font-semibold text-[#101828] break-all">{email || "your email"}</span>
       </p>
 
-      <form onSubmit={handleSubmit} className="mt-6 w-full flex flex-col items-center gap-5">
+      <form onSubmit={handleSubmit} className="mt-4 w-full flex flex-col items-center justify-center gap-5">
         {/* HeroUI OTP Input */}
-        <div className="w-full flex justify-center py-2">
+        <div className="w-full flex items-center ml-auto justify-center py-2">
           <InputOtp
             length={6}
             value={otpValue}
@@ -78,6 +75,7 @@ export default function ExperienceOtpStep({
             allowedKeys="^[a-zA-Z0-9]*$"
             onValueChange={setOtpValue}
             autoFocus
+            className="mx-auto"
           />
         </div>
 

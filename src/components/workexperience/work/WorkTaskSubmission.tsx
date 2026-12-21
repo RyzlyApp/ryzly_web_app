@@ -1,8 +1,21 @@
 "use client";
 
-import React, { useState, useRef, ChangeEvent, DragEvent } from "react";
+import React, {
+  useState,
+  useRef,
+  useEffect,
+  useMemo,
+  ChangeEvent,
+  DragEvent,
+} from "react";
 import Link from "next/link";
-import { Button } from "@heroui/react";
+import { useRouter } from "next/navigation";
+import moment from "moment";
+import { useAtomValue } from "jotai";
+import { Button, Skeleton } from "@heroui/react";
+import { addToast } from "@heroui/toast";
+import { userAtom } from "@/helper/atom/user";
+import type { IWorkExperienceTaskSubmission } from "@/helper/model/workExperience";
 import {
   RiUploadCloud2Line,
   RiAlignLeft,
@@ -18,65 +31,208 @@ import {
   RiFileTextLine,
   RiDeleteBinLine,
   RiCheckLine,
+  RiErrorWarningLine,
+  RiExternalLinkLine,
 } from "react-icons/ri";
 import { TaskSubmittedModal } from "../modals";
+import {
+  useSingleTask,
+  useWorkExperienceProgress,
+  useSubmitTaskSubmission,
+  useResubmitTaskSubmission,
+  uploadTaskSubmissionFile,
+  fetchSignedUrl,
+} from "@/hook/useWorkExperience";
 
 export type SubmissionMode = "draft" | "revise";
 
 interface WorkTaskSubmissionProps {
   workexperienceId: string;
   workId: string;
+  submissionId?: string;
   isResubmit?: boolean;
   initialMode?: SubmissionMode;
 }
 
-const DEFAULT_RATIONALE =
-  "I explored two design directions for the product based on the user feedback from the previous task. Option A focuses on a cleaner, more task-focused layout, while Option B introduces a more visual and engaging experience. I recommend Option A because it better supports the core user needs and reduces friction.";
+const extractErrorMessage = (error: unknown): string => {
+  if (typeof error === "string" && error.trim()) return error;
+  if (error && typeof error === "object") {
+    const errObj = error as {
+      message?: string | string[];
+      error?: string | { message?: string };
+    };
+    if (Array.isArray(errObj.message) && errObj.message.length > 0) {
+      return String(errObj.message[0]);
+    }
+    if (typeof errObj.message === "string" && errObj.message.trim()) {
+      return errObj.message;
+    }
+    if (typeof errObj.error === "string" && errObj.error.trim()) {
+      return errObj.error;
+    }
+    if (
+      errObj.error &&
+      typeof errObj.error === "object" &&
+      typeof errObj.error.message === "string"
+    ) {
+      return errObj.error.message;
+    }
+  }
+  return "Failed to submit task. Please try again.";
+};
 
 export default function WorkTaskSubmission({
   workexperienceId,
   workId,
+  submissionId,
   isResubmit = false,
   initialMode,
 }: WorkTaskSubmissionProps) {
+  const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const userState = useAtomValue(userAtom);
+  const currentUserId = userState?.data?._id || "";
 
-  // Resolved mode: if isResubmit is true, default to "revise"; else if initialMode provided use it, otherwise "draft"
-  const defaultMode: SubmissionMode = isResubmit
-    ? "revise"
-    : initialMode || "draft";
+  const { data: task, isLoading: isTaskLoading } = useSingleTask(workId);
+  const { data: progressData, isLoading: isProgressLoading } =
+    useWorkExperienceProgress(workexperienceId);
+  const submitMutation = useSubmitTaskSubmission();
+  const resubmitMutation = useResubmitTaskSubmission();
 
-  const [mode, setMode] = useState<SubmissionMode>(defaultMode);
+  const progressTask = useMemo(() => {
+    const stages = progressData?.workExperience?.stages ?? [];
+    for (const stage of stages) {
+      const found = (stage.tasks ?? []).find(
+        (t) => (t._id || t.id) === workId
+      );
+      if (found) return found;
+    }
+    return null;
+  }, [progressData, workId]);
+
+  const latestSubmission = useMemo<IWorkExperienceTaskSubmission | null>(() => {
+    // 1. Always prefer the logged-in user's populated latestSubmission from /progress
+    if (
+      progressTask?.latestSubmission &&
+      typeof progressTask.latestSubmission === "object"
+    ) {
+      return progressTask.latestSubmission;
+    }
+
+    // 2. Fallback to populated objects in task.submissions (ignore raw ObjectId strings)
+    const rawSubs = task?.submissions;
+    if (!Array.isArray(rawSubs) || rawSubs.length === 0) return null;
+
+    const objectSubs = rawSubs.filter(
+      (item): item is IWorkExperienceTaskSubmission =>
+        typeof item === "object" && item !== null
+    );
+    if (objectSubs.length === 0) return null;
+
+    if (currentUserId) {
+      const ownSubs = objectSubs.filter((sub) => {
+        const talentId =
+          typeof sub.talent === "string"
+            ? sub.talent
+            : sub.talent?._id || "";
+        return talentId === currentUserId;
+      });
+      if (ownSubs.length > 0) return ownSubs[ownSubs.length - 1];
+    }
+
+    return objectSubs[objectSubs.length - 1];
+  }, [progressTask, task, currentUserId]);
+
+  const gradeStatus = progressTask?.gradeStatus || task?.gradeStatus;
+  const isNeedsImprovement =
+    gradeStatus === "NEEDS_IMPROVEMENT" || latestSubmission?.passed === false;
+  const isPassedTask =
+    !isNeedsImprovement &&
+    (gradeStatus === "PASSED" || latestSubmission?.passed === true);
+
+  const resolvedSubmissionId =
+    submissionId || latestSubmission?._id || latestSubmission?.id || "";
+
+  const submissionBaseUrl = `/dashboard/workexperience/${workexperienceId}/work/${workId}/submission`;
+  const resubmitWithParamUrl = resolvedSubmissionId
+    ? `${submissionBaseUrl}?submissionId=${encodeURIComponent(
+        resolvedSubmissionId
+      )}`
+    : `/dashboard/workexperience/${workexperienceId}/work/${workId}/resubmit`;
+
+  const [isEditingSubmission, setIsEditingSubmission] = useState(false);
+
+  const mode: SubmissionMode =
+    isResubmit || Boolean(submissionId) || isEditingSubmission
+      ? "revise"
+      : initialMode || "draft";
+
   const [isSubmittedModalOpen, setIsSubmittedModalOpen] = useState(false);
 
-  // Files state for revise view
-  const [existingFiles, setExistingFiles] = useState<string[]>([
-    "doc.pdf",
-    "doc.pdf",
-  ]);
+  // Form fields aligned with { description, file, link }
+  const [description, setDescription] = useState("");
+  const [link, setLink] = useState("");
+  const [existingFileKey, setExistingFileKey] = useState<string>("");
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [hydratedKey, setHydratedKey] = useState<string | null>(null);
 
-  const [description, setDescription] = useState(DEFAULT_RATIONALE);
   const [activeAlign, setActiveAlign] = useState<"left" | "center" | "right">("left");
   const [isBold, setIsBold] = useState(false);
   const [isItalic, setIsItalic] = useState(false);
   const [isUnderline, setIsUnderline] = useState(false);
 
-  // Draft file state
-  const [newUploadedFiles, setNewUploadedFiles] = useState<
-    Array<{ name: string; size: string }>
-  >([]);
   const [isDragging, setIsDragging] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const draftStorageKey = `ryzly_task_draft_${workId}`;
+
+  // Hydrate initial values from latest server submission (including /progress) or saved local draft
+  useEffect(() => {
+    const submissionId = latestSubmission?._id || latestSubmission?.id;
+    const targetServerKey = `${workId}:server:${submissionId || "latest"}`;
+    const targetDraftKey = `${workId}:draft`;
+
+    if (latestSubmission && hydratedKey !== targetServerKey) {
+      setDescription(latestSubmission.description || "");
+      setLink(latestSubmission.link || "");
+      setExistingFileKey(latestSubmission.file || "");
+      setHydratedKey(targetServerKey);
+      return;
+    }
+
+    if (hydratedKey && hydratedKey.startsWith(`${workId}:`)) return;
+
+    setDescription("");
+    setLink("");
+    setExistingFileKey("");
+    setSelectedFile(null);
+    setIsEditingSubmission(false);
+
+    if (typeof window !== "undefined") {
+      try {
+        const raw = localStorage.getItem(draftStorageKey);
+        if (raw) {
+          const parsed = JSON.parse(raw) as {
+            description?: string;
+            link?: string;
+          };
+          if (parsed.description) setDescription(parsed.description);
+          if (parsed.link) setLink(parsed.link);
+        }
+      } catch {
+        // Ignore storage read errors
+      }
+    }
+    setHydratedKey(targetDraftKey);
+  }, [workId, latestSubmission, draftStorageKey, hydratedKey]);
 
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
-      const file = e.target.files[0];
-      const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
-      setNewUploadedFiles((prev) => [
-        ...prev,
-        { name: file.name, size: `${sizeMb} MB` },
-      ]);
+      setSelectedFile(e.target.files[0]);
       setStatusMessage(null);
+      setErrorMessage(null);
     }
   };
 
@@ -84,38 +240,331 @@ export default function WorkTaskSubmission({
     e.preventDefault();
     setIsDragging(false);
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      const file = e.dataTransfer.files[0];
-      const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
-      setNewUploadedFiles((prev) => [
-        ...prev,
-        { name: file.name, size: `${sizeMb} MB` },
-      ]);
+      setSelectedFile(e.dataTransfer.files[0]);
       setStatusMessage(null);
+      setErrorMessage(null);
     }
   };
 
-  const handleRemoveExistingFile = (indexToRemove: number) => {
-    setExistingFiles((prev) => prev.filter((_, idx) => idx !== indexToRemove));
-  };
-
-  const handleRemoveNewFile = (indexToRemove: number) => {
-    setNewUploadedFiles((prev) => prev.filter((_, idx) => idx !== indexToRemove));
+  const handleOpenExistingFile = async (overrideKey?: string) => {
+    const targetKey = overrideKey ?? existingFileKey;
+    if (!targetKey) return;
+    const resolvedUrl = await fetchSignedUrl(targetKey);
+    if (resolvedUrl) {
+      window.open(resolvedUrl, "_blank", "noopener,noreferrer");
+    } else {
+      addToast({
+        title: "File Unavailable",
+        description: "Unable to fetch the signed file URL right now.",
+        color: "danger",
+      });
+    }
   };
 
   const handleSaveDraft = () => {
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.setItem(
+          draftStorageKey,
+          JSON.stringify({ description, link })
+        );
+      } catch {
+        // Ignore storage write errors
+      }
+    }
+    setErrorMessage(null);
     setStatusMessage("Draft saved successfully!");
     setTimeout(() => setStatusMessage(null), 3000);
   };
 
-  const handleSubmit = () => {
-    setIsSubmittedModalOpen(true);
-    setStatusMessage("Task submitted successfully!");
-    setTimeout(() => setStatusMessage(null), 3000);
+  const isSubmitting =
+    isUploading || submitMutation.isPending || resubmitMutation.isPending;
+
+  const handleSubmit = async () => {
+    if (isSubmitting) return;
+    setErrorMessage(null);
+    setStatusMessage(null);
+
+    const trimmedDescription = description.trim();
+    const trimmedLink = link.trim();
+
+    if (!trimmedDescription && !trimmedLink && !selectedFile && !existingFileKey) {
+      setErrorMessage(
+        "Please provide a description, upload a file, or add a link before submitting."
+      );
+      return;
+    }
+
+    try {
+      // Step 1: If a local file is selected, upload it via POST /upload/file
+      // and use the returned key/URL in the submission payload.
+      let resolvedFileValue = existingFileKey;
+      if (selectedFile) {
+        setIsUploading(true);
+        resolvedFileValue = await uploadTaskSubmissionFile(selectedFile);
+        setIsUploading(false);
+
+        if (!resolvedFileValue) {
+          throw new Error("File upload did not return a valid file reference.");
+        }
+      }
+
+      const payload = {
+        description: trimmedDescription,
+        file: resolvedFileValue || "",
+        link: trimmedLink,
+      };
+
+      // Step 2: Submit (POST /work-experience/tasks/{id}/submissions)
+      // or Resubmit (PATCH /work-experience/submissions/{submissionId})
+      if (mode === "revise") {
+        if (!resolvedSubmissionId) {
+          throw new Error(
+            "Unable to find the submission ID for resubmission. Please reload and try again."
+          );
+        }
+        await resubmitMutation.mutateAsync({
+          id: resolvedSubmissionId,
+          payload,
+        });
+      } else {
+        await submitMutation.mutateAsync({
+          taskId: workId,
+          payload,
+        });
+      }
+
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.removeItem(draftStorageKey);
+        } catch {
+          // Ignore storage cleanup errors
+        }
+      }
+
+      if (resolvedFileValue) {
+        setExistingFileKey(resolvedFileValue);
+      }
+      setSelectedFile(null);
+      setIsEditingSubmission(false);
+
+      if (submissionId) {
+        router.replace(submissionBaseUrl);
+      }
+
+      setIsSubmittedModalOpen(true);
+      setStatusMessage(
+        mode === "revise"
+          ? "Task resubmitted successfully!"
+          : "Task submitted successfully!"
+      );
+      addToast({
+        title: mode === "revise" ? "Task Resubmitted" : "Task Submitted",
+        description:
+          mode === "revise"
+            ? "Your updated submission has been sent for review."
+            : "Your work has been submitted successfully.",
+        color: "success",
+      });
+    } catch (err) {
+      setIsUploading(false);
+      const msg = extractErrorMessage(err);
+      setErrorMessage(msg);
+      addToast({
+        title: "Submission Failed",
+        description: msg,
+        color: "danger",
+      });
+    }
   };
+
+  const latestHistoryFeedback = useMemo(() => {
+    const history = latestSubmission?.gradingHistory;
+    if (!Array.isArray(history) || history.length === 0) return "";
+    return history[history.length - 1]?.feedback || "";
+  }, [latestSubmission]);
+
+  const revisionInstructions =
+    latestSubmission?.revisionInstructions &&
+    latestSubmission.revisionInstructions.length > 0
+      ? latestSubmission.revisionInstructions
+      : latestSubmission?.improvements &&
+        latestSubmission.improvements.length > 0
+      ? latestSubmission.improvements
+      : latestSubmission?.feedback || latestHistoryFeedback
+      ? [latestSubmission?.feedback || latestHistoryFeedback]
+      : [];
+
+  const existingFileName = existingFileKey
+    ? existingFileKey.split("/").pop() || existingFileKey
+    : "";
+
+  const isInitialLoading =
+    !latestSubmission && (isTaskLoading || isProgressLoading);
+
+  if (isInitialLoading) {
+    return (
+      <div className="w-full flex flex-col gap-6 font-inter bg-white px-6 py-6 rounded-3xl border border-gray-100 shadow-xs">
+        <div className="flex flex-col gap-2">
+          <Skeleton className="h-6 w-44 rounded-lg" />
+          <Skeleton className="h-4 w-72 rounded-md" />
+        </div>
+        <Skeleton className="h-24 w-full rounded-2xl" />
+        <Skeleton className="h-32 w-full rounded-2xl" />
+      </div>
+    );
+  }
+
+  // Show Submission Details whenever a submission already exists (and not revising/editing)
+  if (latestSubmission && mode !== "revise") {
+    const submittedFileKey = latestSubmission.file || existingFileKey || "";
+    const submittedFileName = submittedFileKey
+      ? submittedFileKey.split("/").pop() || submittedFileKey
+      : "";
+    const submittedDateText = latestSubmission.createdAt
+      ? moment(latestSubmission.createdAt).format("MMM D, YYYY • h:mm A")
+      : "";
+    const statusPill = isPassedTask
+      ? { label: "Passed", className: "bg-[#E8FAF0] text-[#10B981]" }
+      : isNeedsImprovement
+      ? {
+          label: "Needs Improvement",
+          className: "bg-[#FFFBEB] text-[#B54708] border border-[#FEF3C7]",
+        }
+      : { label: "Pending Review", className: "bg-[#F2F4FF] text-[#5160E7]" };
+
+    return (
+      <div className="w-full flex flex-col gap-6 font-inter bg-white px-6 py-6 rounded-3xl border border-gray-100 shadow-xs">
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+          <div className="flex flex-col gap-1">
+            <h3 className="text-base sm:text-lg font-bold text-[#1D1348]">
+              Submission Details
+            </h3>
+            <p className="text-xs sm:text-sm text-[#475467]">
+              {isPassedTask
+                ? "Your submission has been reviewed and passed."
+                : isNeedsImprovement
+                ? "Your submission needs revision. Review the feedback and resubmit."
+                : submittedDateText
+                ? `Submitted on ${submittedDateText} • Awaiting review.`
+                : "Your submission has been received and is awaiting review."}
+            </p>
+          </div>
+          <span
+            className={`px-3 py-1 rounded-full text-xs font-semibold shrink-0 ${statusPill.className}`}
+          >
+            {statusPill.label}
+          </span>
+        </div>
+
+        {submittedFileKey && (
+          <div className="flex flex-col gap-2.5">
+            <span className="text-xs sm:text-sm font-semibold text-[#1C1C1E]">
+              Uploaded File
+            </span>
+            <div className="bg-[#F2F4FF] border border-[#EEF0FF] rounded-2xl p-3.5 sm:p-4 flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => handleOpenExistingFile(submittedFileKey)}
+                className="flex items-center gap-3 min-w-0 text-left hover:underline cursor-pointer"
+              >
+                <RiFileTextLine size={24} className="text-[#5160E7] shrink-0" />
+                <span className="text-xs sm:text-sm font-semibold text-[#1D1348] truncate">
+                  {submittedFileName}
+                </span>
+                <RiExternalLinkLine
+                  size={15}
+                  className="text-[#5160E7] shrink-0"
+                />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {latestSubmission.link && (
+          <div className="flex flex-col gap-2">
+            <span className="text-xs sm:text-sm font-semibold text-[#1D1348]">
+              Submission Link
+            </span>
+            <a
+              href={latestSubmission.link}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center justify-between gap-2.5 border border-gray-200 rounded-2xl px-4 py-3 bg-white hover:border-[#5160E7] transition-all text-xs sm:text-sm text-[#5160E7] font-medium break-all"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <RiLink size={16} className="text-[#64748B] shrink-0" />
+                <span className="truncate">{latestSubmission.link}</span>
+              </span>
+              <RiExternalLinkLine size={15} className="shrink-0" />
+            </a>
+          </div>
+        )}
+
+        {latestSubmission.description && (
+          <div className="flex flex-col gap-2">
+            <span className="text-xs sm:text-sm font-semibold text-[#1D1348]">
+              Description
+            </span>
+            <div className="border border-gray-200 rounded-2xl p-4 bg-white text-xs sm:text-sm text-[#101828] leading-relaxed whitespace-pre-wrap">
+              {latestSubmission.description}
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-end gap-3 pt-2">
+          <Button
+            as={Link}
+            href={`/dashboard/workexperience/${workexperienceId}/work/${workId}/feedback`}
+            variant={isPassedTask ? "solid" : "bordered"}
+            className={
+              isPassedTask
+                ? "bg-[#5160E7] hover:bg-[#5160E7]/90 text-white rounded-full px-8 py-2.5 text-xs sm:text-sm font-semibold transition-colors shadow-xs h-auto min-h-[40px]"
+                : "bg-white border border-[#ECEBF0] text-[#1D1348] hover:bg-gray-50 rounded-full px-6 py-2.5 text-xs sm:text-sm font-semibold transition-colors shadow-xs h-auto min-h-[40px]"
+            }
+          >
+            View Feedback
+          </Button>
+
+          {isNeedsImprovement && (
+            <Button
+              as={Link}
+              href={resubmitWithParamUrl}
+              className="bg-[#5160E7] hover:bg-[#5160E7]/90 text-white rounded-full px-8 py-2.5 text-xs sm:text-sm font-semibold transition-colors shadow-xs h-auto min-h-[40px]"
+            >
+              Revise &amp; Resubmit
+            </Button>
+          )}
+
+          {!isPassedTask && !isNeedsImprovement && (
+            <Button
+              type="button"
+              onPress={() => {
+                if (resolvedSubmissionId) {
+                  router.push(resubmitWithParamUrl);
+                } else {
+                  setIsEditingSubmission(true);
+                }
+              }}
+              className="bg-[#5160E7] hover:bg-[#5160E7]/90 text-white rounded-full px-8 py-2.5 text-xs sm:text-sm font-semibold transition-colors shadow-xs h-auto min-h-[40px]"
+            >
+              Edit Submission
+            </Button>
+          )}
+        </div>
+
+        <TaskSubmittedModal
+          isOpen={isSubmittedModalOpen}
+          onOpenChange={setIsSubmittedModalOpen}
+          workexperienceId={workexperienceId}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="w-full flex flex-col gap-6 font-inter bg-white px-6 py-6 rounded-3xl border border-gray-100 shadow-xs">
-      {/* 1. Top Header Row: Title & Interactive State Switcher */}
+      {/* 1. Top Header Row */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
         <div className="flex flex-col gap-1">
           <h3 className="text-base sm:text-lg font-bold text-[#1D1348]">
@@ -127,44 +576,26 @@ export default function WorkTaskSubmission({
               : "You must fill in one or more of the items below"}
           </p>
         </div>
-
-        {/* State Preview Switcher */}
-        <div className="inline-flex items-center gap-1 bg-gray-100 p-1 rounded-xl text-xs font-medium self-start sm:self-auto shrink-0">
-          <button
-            type="button"
-            onClick={() => setMode("draft")}
-            className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
-              mode === "draft"
-                ? "bg-white text-[#1D1348] shadow-xs font-semibold"
-                : "text-gray-500 hover:text-gray-900"
-            }`}
-          >
-            Submit Task
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode("revise")}
-            className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
-              mode === "revise"
-                ? "bg-white text-[#1D1348] shadow-xs font-semibold"
-                : "text-gray-500 hover:text-gray-900"
-            }`}
-          >
-            Revise &amp; Resubmit
-          </button>
-        </div>
       </div>
+
+      {/* Error banner */}
+      {errorMessage && (
+        <div className="p-3 bg-[#FEF3F2] border border-[#FEE4E2] rounded-xl text-xs font-semibold text-[#F04438] flex items-center gap-2 transition-all">
+          <RiErrorWarningLine size={16} className="shrink-0" />
+          <span>{errorMessage}</span>
+        </div>
+      )}
 
       {/* Status banner */}
       {statusMessage && (
         <div className="p-3 bg-[#E8FAF0] border border-[#A6F4C5] rounded-xl text-xs font-semibold text-[#10B981] flex items-center gap-2 transition-all">
-          <RiCheckLine size={16} />
+          <RiCheckLine size={16} className="shrink-0" />
           <span>{statusMessage}</span>
         </div>
       )}
 
       {/* 2. REVISE & RESUBMIT MODE: Amber Revision Instructions Card */}
-      {mode === "revise" && (
+      {mode === "revise" && revisionInstructions.length > 0 && (
         <div className="bg-[#FFFBEB] border border-[#FEF3C7] rounded-3xl p-5 sm:p-6 flex flex-col gap-3.5">
           <div className="flex items-center justify-between">
             <h4 className="text-sm sm:text-lg font-bold text-[#0F172A]">
@@ -182,46 +613,46 @@ export default function WorkTaskSubmission({
           </div>
 
           <div className="flex flex-col gap-2">
-            <p className="text-xs sm:text-sm text-[#3A3A3C] leading-relaxed">
-              Strengthen the rationale for each design direction.
-            </p>
-            <p className="text-xs sm:text-sm text-[#3A3A3C] leading-relaxed">
-              Show how each option addresses the core user need (e.g. with a short comparison).
-            </p>
+            {revisionInstructions.map((instruction, idx) => (
+              <p
+                key={idx}
+                className="text-xs sm:text-sm text-[#3A3A3C] leading-relaxed"
+              >
+                {instruction}
+              </p>
+            ))}
           </div>
         </div>
       )}
 
-      {/* 3. UPLOADED FILES SECTION (in Revise Mode) */}
-      {mode === "revise" && existingFiles.length > 0 && (
+      {/* 3. EXISTING UPLOADED FILE (resolved via /upload/signed-url/{key} on click) */}
+      {existingFileKey && (
         <div className="flex flex-col gap-2.5">
           <span className="text-xs sm:text-sm font-semibold text-[#1C1C1E]">
-            Uploaded Files
+            Uploaded File
           </span>
 
-          <div className="flex flex-col gap-2.5">
-            {existingFiles.map((file, idx) => (
-              <div
-                key={idx}
-                className="bg-[#F2F4FF] border border-[#EEF0FF] rounded-2xl p-3.5 sm:p-4 flex items-center justify-between transition-all"
-              >
-                <div className="flex items-center gap-3">
-                  <RiFileTextLine size={24} className="text-[#5160E7]" />
-                  <span className="text-xs sm:text-sm font-semibold text-[#1D1348]">
-                    {file}
-                  </span>
-                </div>
+          <div className="bg-[#F2F4FF] border border-[#EEF0FF] rounded-2xl p-3.5 sm:p-4 flex items-center justify-between transition-all gap-3">
+            <button
+              type="button"
+              onClick={() => handleOpenExistingFile()}
+              className="flex items-center gap-3 min-w-0 text-left hover:underline cursor-pointer"
+            >
+              <RiFileTextLine size={24} className="text-[#5160E7] shrink-0" />
+              <span className="text-xs sm:text-sm font-semibold text-[#1D1348] truncate">
+                {existingFileName}
+              </span>
+              <RiExternalLinkLine size={15} className="text-[#5160E7] shrink-0" />
+            </button>
 
-                <button
-                  type="button"
-                  onClick={() => handleRemoveExistingFile(idx)}
-                  className="text-[#F04438] hover:bg-red-50 p-1.5 rounded-lg transition-colors cursor-pointer"
-                  title="Delete file"
-                >
-                  <RiDeleteBinLine size={20} />
-                </button>
-              </div>
-            ))}
+            <button
+              type="button"
+              onClick={() => setExistingFileKey("")}
+              className="text-[#F04438] hover:bg-red-50 p-1.5 rounded-lg transition-colors cursor-pointer shrink-0"
+              title="Remove file"
+            >
+              <RiDeleteBinLine size={20} />
+            </button>
           </div>
         </div>
       )}
@@ -230,7 +661,7 @@ export default function WorkTaskSubmission({
       <input
         ref={fileInputRef}
         type="file"
-        accept=".pdf,.docx,.doc,.png,.jpg,.jpeg"
+        accept=".pdf,.docx,.doc,.png,.jpg,.jpeg,.zip"
         className="hidden"
         onChange={handleFileChange}
       />
@@ -238,7 +669,7 @@ export default function WorkTaskSubmission({
       {/* 4. DROPZONE / FILE UPLOAD */}
       <div className="flex flex-col gap-2">
         <span className="text-xs sm:text-sm font-semibold text-[#1C1C1E]">
-          {mode === "revise" ? "Upload New Files" : "Upload Files"}
+          {mode === "revise" ? "Upload New File" : "Upload Files"}
         </span>
 
         <div
@@ -263,38 +694,60 @@ export default function WorkTaskSubmission({
             Click to upload or drag and drop
           </span>
           <span className="text-xs sm:text-sm text-[#475467] mt-1">
-            PDF, DOCX (max 50MB)
+            PDF, DOCX, PNG, JPG (max 50MB)
           </span>
         </div>
 
-        {/* List of newly uploaded files */}
-        {newUploadedFiles.length > 0 && (
-          <div className="flex flex-col gap-2 mt-2">
-            {newUploadedFiles.map((file, idx) => (
-              <div
-                key={idx}
-                className="bg-white rounded-xl border border-gray-200 p-3 flex items-center justify-between"
-              >
-                <div className="flex items-center gap-2.5">
-                  <RiFileTextLine size={18} className="text-[#5160E7]" />
-                  <span className="text-xs sm:text-sm font-medium text-[#101828]">
-                    {file.name} ({file.size})
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleRemoveNewFile(idx)}
-                  className="p-1 text-gray-400 hover:text-[#F04438] rounded cursor-pointer"
-                >
-                  <RiDeleteBinLine size={16} />
-                </button>
-              </div>
-            ))}
+        {/* Selected local file ready to upload */}
+        {selectedFile && (
+          <div className="bg-white rounded-xl border border-gray-200 p-3 flex items-center justify-between mt-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <RiFileTextLine size={18} className="text-[#5160E7] shrink-0" />
+              <span className="text-xs sm:text-sm font-medium text-[#101828] truncate">
+                {selectedFile.name} (
+                {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB)
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedFile(null);
+                if (fileInputRef.current) fileInputRef.current.value = "";
+              }}
+              className="p-1 text-gray-400 hover:text-[#F04438] rounded cursor-pointer shrink-0"
+              title="Remove selected file"
+            >
+              <RiDeleteBinLine size={16} />
+            </button>
           </div>
         )}
       </div>
 
-      {/* 5. DESCRIPTION SECTION WITH FORMATTING TOOLBAR */}
+      {/* 5. LINK INPUT (for payload.link) */}
+      <div className="flex flex-col gap-2">
+        <label
+          htmlFor="submission-link"
+          className="text-xs sm:text-sm font-semibold text-[#1D1348]"
+        >
+          Submission Link
+        </label>
+        <div className="flex items-center gap-2.5 border border-gray-200 rounded-2xl px-4 py-3 bg-white focus-within:border-[#5160E7] focus-within:ring-1 focus-within:ring-[#5160E7] transition-all">
+          <RiLink size={16} className="text-[#64748B] shrink-0" />
+          <input
+            id="submission-link"
+            type="url"
+            value={link}
+            onChange={(e) => {
+              setLink(e.target.value);
+              if (errorMessage) setErrorMessage(null);
+            }}
+            placeholder="https://github.com/... or https://figma.com/..."
+            className="w-full text-xs sm:text-sm text-[#101828] placeholder-gray-400 focus:outline-none bg-transparent"
+          />
+        </div>
+      </div>
+
+      {/* 6. DESCRIPTION SECTION WITH FORMATTING TOOLBAR */}
       <div className="flex flex-col gap-2">
         <label
           htmlFor="submission-description"
@@ -407,7 +860,10 @@ export default function WorkTaskSubmission({
             id="submission-description"
             rows={6}
             value={description}
-            onChange={(e) => setDescription(e.target.value)}
+            onChange={(e) => {
+              setDescription(e.target.value);
+              if (errorMessage) setErrorMessage(null);
+            }}
             placeholder="Enter your task submission description..."
             className={`w-full p-4 text-xs sm:text-sm text-[#101828] placeholder-gray-400 focus:outline-none resize-y ${
               activeAlign === "center"
@@ -422,16 +878,36 @@ export default function WorkTaskSubmission({
         </div>
       </div>
 
-      {/* 6. BOTTOM ACTIONS */}
+      {/* 7. BOTTOM ACTIONS */}
       {mode === "revise" ? (
-        /* Revise Mode: Centered Resubmit Task button */
-        <div className="flex items-center justify-center pt-2 ml-auto">
+        /* Revise / Edit Mode */
+        <div className="flex items-center justify-end gap-3 pt-2">
+          {(isEditingSubmission || Boolean(submissionId)) && (
+            <Button
+              type="button"
+              variant="bordered"
+              isDisabled={isSubmitting}
+              onPress={() => {
+                setIsEditingSubmission(false);
+                if (submissionId) {
+                  router.replace(submissionBaseUrl);
+                }
+              }}
+              className="border-[#ECEBF0] text-[#1D1348] hover:bg-gray-50 rounded-full px-6 py-2.5 text-xs sm:text-sm font-semibold transition-colors shadow-xs h-auto min-h-[44px]"
+            >
+              Cancel
+            </Button>
+          )}
           <Button
             type="button"
+            isLoading={isSubmitting}
+            isDisabled={isSubmitting}
             onPress={handleSubmit}
             className="bg-[#5160E7] hover:bg-[#5160E7]/90 text-white rounded-full px-10 py-3 text-xs sm:text-sm font-semibold transition-colors shadow-xs h-auto min-h-[44px]"
           >
-            Resubmit Task
+            {isEditingSubmission || (Boolean(submissionId) && !isNeedsImprovement)
+              ? "Update Submission"
+              : "Resubmit Task"}
           </Button>
         </div>
       ) : (
@@ -440,6 +916,7 @@ export default function WorkTaskSubmission({
           <Button
             type="button"
             variant="bordered"
+            isDisabled={isSubmitting}
             onPress={handleSaveDraft}
             className="border-[#ECEBF0] text-[#1D1348] hover:bg-gray-50 rounded-full px-6 py-2.5 text-xs sm:text-sm font-semibold transition-colors shadow-xs h-auto min-h-[40px]"
           >
@@ -448,7 +925,9 @@ export default function WorkTaskSubmission({
 
           <Button
             type="button"
-            onClick={handleSubmit}
+            isLoading={isSubmitting}
+            isDisabled={isSubmitting}
+            onPress={handleSubmit}
             className="bg-[#5160E7] hover:bg-[#5160E7]/90 text-white rounded-full px-8 py-2.5 text-xs sm:text-sm font-semibold transition-colors shadow-xs h-auto min-h-[40px]"
           >
             Submit Task
@@ -456,7 +935,7 @@ export default function WorkTaskSubmission({
         </div>
       )}
 
-      {/* 7. Task Submitted Modal (Image 2) */}
+      {/* 8. Task Submitted Modal */}
       <TaskSubmittedModal
         isOpen={isSubmittedModalOpen}
         onOpenChange={setIsSubmittedModalOpen}

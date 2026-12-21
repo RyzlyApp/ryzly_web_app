@@ -303,7 +303,7 @@ export default function WorkExpTrackDetail({
               More than just tasks — you&apos;ll leave with real outcomes that move your career forward.
             </p>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 mt-6">
+            {/* <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 mt-6">
               {gainItems.map((item, idx) => (
                 <div key={idx} className="flex flex-col gap-1.5">
                   <h3 className="text-sm sm:text-base font-bold text-[#101828]">
@@ -314,7 +314,7 @@ export default function WorkExpTrackDetail({
                   </p>
                 </div>
               ))}
-            </div>
+            </div> */}
           </section>
         )}
 

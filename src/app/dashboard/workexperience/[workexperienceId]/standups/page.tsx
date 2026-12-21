@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { Suspense } from "react";
 import { useParams } from "next/navigation";
 import { WorkExperienceStandups } from "@/components/workexperience";
 
@@ -8,5 +8,9 @@ export default function StandupsPage() {
   const params = useParams();
   const workexperienceId = params?.workexperienceId as string;
 
-  return <WorkExperienceStandups workexperienceId={workexperienceId} />;
+  return (
+    <Suspense fallback={null}>
+      <WorkExperienceStandups workexperienceId={workexperienceId} />
+    </Suspense>
+  );
 }

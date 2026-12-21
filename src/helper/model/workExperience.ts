@@ -1,15 +1,96 @@
-export interface IWorkExperienceTask {
+export type StageProgress = "TODO" | "IN_PROGRESS" | "COMPLETED" | "LOCKED";
+
+export type TaskStatus = "PASSED" | "NEEDS_IMPROVEMENT" | "PENDING";
+
+export interface IWorkExperienceTaskResource {
   _id?: string;
   id?: string;
   title?: string;
+  name?: string;
+  url?: string;
+  link?: string;
+  key?: string;
+  file?: string;
+  type?: string;
+}
+
+export interface IGradingHistoryEntry {
+  _id?: string;
+  passed: boolean;
+  feedback?: string;
+  gradedBy?: string;
+  gradedAt?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface IWorkExperienceTaskSubmission {
+  _id?: string;
+  id?: string;
+  task?: string | { _id?: string };
+  talent?: string | { _id?: string; firstName?: string; lastName?: string };
   description?: string;
+  file?: string;
+  link?: string;
   status?: string;
+  passed?: boolean;
+  gradingHistory?: IGradingHistoryEntry[];
+  feedback?: string;
+  reviewerComment?: string;
+  reviewer?: {
+    name?: string;
+    firstName?: string;
+    lastName?: string;
+    role?: string;
+    avatarUrl?: string;
+    profilePicture?: string;
+  };
+  strengths?: string[];
+  improvements?: string[];
+  revisionInstructions?: string[];
+  suggestion?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  __v?: number;
+}
+
+export interface ITaskSubmissionPayload {
+  description: string;
+  file: string;
+  link: string;
+}
+
+export interface IWorkExperienceTask {
+  _id?: string;
+  id?: string;
+  stage?: string | IWorkExperienceStage;
+  title?: string;
+  description?: string;
+  overview?: string;
+  steps?: string[];
+  deliverable?: string;
+  expectedDeliverable?: string;
+  estimatedHours?: string;
+  status?: string;
+  gradeStatus?: TaskStatus;
+  latestSubmission?: IWorkExperienceTaskSubmission | null;
   isCompleted?: boolean;
   completed?: boolean;
   dueDate?: string;
   dueText?: string;
   duration?: number;
+  resources?: Array<string | IWorkExperienceTaskResource>;
+  submissions?: IWorkExperienceTaskSubmission[];
   isDeleted?: boolean;
+  deleted?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+  __v?: number;
+}
+
+export interface IStageTasksResponse {
+  stage: IWorkExperienceStage | null;
+  tasks: IWorkExperienceTask[];
 }
 
 export interface IWorkExperienceStage {
@@ -18,6 +99,7 @@ export interface IWorkExperienceStage {
   title: string;
   description: string;
   duration: number;
+  progress?: StageProgress;
   resources?: unknown[];
   tasks?: IWorkExperienceTask[];
   deleted?: boolean;
@@ -78,4 +160,65 @@ export interface IPublishedWorkExperience {
   whatTalents?: string;
   careers?: string[] | string;
   skills?: string[];
+}
+
+export interface IWorkExperienceProgressResponse {
+  workExperience: IPublishedWorkExperience;
+  currentStage: IWorkExperienceStage | null;
+  completedStages: IWorkExperienceStage[];
+  notStartedStages: IWorkExperienceStage[];
+}
+
+export interface IJoinedWorkExperience {
+  _id: string;
+  isDeleted?: boolean;
+  workExperienceId: IPublishedWorkExperience;
+  userId: string;
+  paymentStatus?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  __v?: number;
+}
+
+export interface IStandupVoiceMessage {
+  key: string;
+  mimeType: string;
+  fileName: string;
+  size: number;
+  url: string;
+}
+
+export interface IStandupTalent {
+  _id: string;
+  firstName: string;
+  lastName: string;
+  profilePicture?: string;
+  role?: string;
+}
+
+export interface IStandup {
+  _id: string;
+  workExperience: string | { _id: string };
+  stageId?: string | IWorkExperienceStage | null;
+  stage?: string | IWorkExperienceStage | null;
+  talent: string | IStandupTalent;
+  previousWork: string;
+  nextWork: string;
+  hasBlockers: boolean;
+  blockerVoiceMessage?: IStandupVoiceMessage | null;
+  createdAt: string;
+  updatedAt: string;
+  __v?: number;
+}
+
+export interface ITeamStandupMember {
+  talent: IStandupTalent;
+  latestStandup?: IStandup | null;
+  standupCount: number;
+}
+
+export interface ITeamStandupsResponse {
+  workExperienceId: string;
+  members: ITeamStandupMember[];
+  standups: IStandup[];
 }

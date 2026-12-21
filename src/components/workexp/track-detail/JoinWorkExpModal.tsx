@@ -18,7 +18,7 @@ import * as Yup from "yup";
 import { useRouter } from "next/navigation";
 import { useAtom, useSetAtom } from "jotai";
 import { userAtom, userActionsAtom } from "@/helper/atom/user";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AxiosError } from "axios";
 import { addToast } from "@heroui/toast";
 import httpService, { unsecureHttpService } from "@/helper/services/httpService";
@@ -83,6 +83,7 @@ export default function JoinWorkExpModal({
   workExperienceId,
 }: JoinWorkExpModalProps) {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [userState] = useAtom(userAtom);
   const dispatch = useSetAtom(userActionsAtom);
 
@@ -131,11 +132,18 @@ export default function JoinWorkExpModal({
     } catch {}
   };
 
-  const getErrorMessage = (error: AxiosError<unknown>): string => {
-    const data = error?.response?.data as Record<string, unknown> | string | undefined;
+  const getErrorMessage = (error: unknown): string => {
+    const axiosErr = error as AxiosError<unknown> | undefined;
+    const data = (axiosErr?.response?.data ?? error) as
+      | Record<string, unknown>
+      | string
+      | undefined;
     if (typeof data === "string") return data;
     if (data && typeof data === "object") {
       if (typeof data.message === "string") return data.message;
+      if (Array.isArray(data.message) && data.message.length > 0) {
+        return String(data.message[0]);
+      }
       if (typeof data.error === "string") return data.error;
       if (
         typeof data.error === "object" &&
@@ -146,10 +154,73 @@ export default function JoinWorkExpModal({
         return (data.error as { details: { message: string } }).details.message;
       }
     }
-    return error.message || "Failed to process request";
+    return axiosErr?.message || "Failed to process request";
   };
 
-  // Before-signup mutation: POST /user-auth/create-work-experience-user
+  // After-signup mutation: POST /work-experience/join
+  const afterSignupMutation = useMutation({
+    mutationFn: ({
+      authToken,
+      ...payload
+    }: {
+      howDidYouHear: string;
+      bootCampAttended: string;
+      wantSupport: boolean;
+      workExperienceId: string;
+      authToken?: string;
+    }) =>
+      httpService.post("/work-experience/join", payload, {
+        headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
+      }),
+    onError: (error: AxiosError) => {
+      const message = getErrorMessage(error);
+      const isAlreadyPart =
+        typeof message === "string" &&
+        (message.toLowerCase().includes("already part of this work experience") ||
+          message.toLowerCase().includes("already a member") ||
+          message.toLowerCase().includes("already enrolled") ||
+          message.toLowerCase().includes("already joined"));
+
+      if (isAlreadyPart) {
+        recordEnrolledTrack(resolvedWorkExpId, track.id);
+        queryClient.invalidateQueries({ queryKey: ["joined-work-experience"] });
+        addToast({
+          title: "Already Enrolled",
+          description: "You are already part of this work experience. Redirecting to your workspace...",
+          color: "primary",
+        });
+        onClose();
+        setTimeout(() => {
+          router.push(`/dashboard/workexperience/${resolvedWorkExpId}`);
+        }, 1500);
+        return;
+      }
+
+      addToast({
+        title: "Error",
+        description: message,
+        color: "danger",
+      });
+    },
+    onSuccess: (res) => {
+      dispatch({ type: "fetch" });
+      recordEnrolledTrack(track.id, resolvedWorkExpId);
+      queryClient.invalidateQueries({ queryKey: ["joined-work-experience"] });
+
+      addToast({
+        title: "Joined Program!",
+        description: res?.data?.message || "You have successfully joined the experience program",
+        color: "success",
+      });
+
+      onClose();
+      setTimeout(() => {
+        router.push(destinationUrl);
+      }, 1500);
+    },
+  });
+
+  // Before-signup mutation: POST /user-auth/create-work-experience-user -> chains POST /work-experience/join
   const beforeSignupMutation = useMutation({
     mutationFn: (payload: {
       email: string;
@@ -158,7 +229,12 @@ export default function JoinWorkExpModal({
       phone: string;
       howDidYouHear: string;
       bootCampAttended: string;
-    }) => unsecureHttpService.post("/user-auth/create-work-experience-user", payload),
+      wantSupport: boolean;
+    }) => {
+      const { wantSupport: _wantSupport, ...signupBody } = payload;
+      void _wantSupport;
+      return unsecureHttpService.post("/user-auth/create-work-experience-user", signupBody);
+    },
     onError: (error: AxiosError) => {
       const message = getErrorMessage(error);
       const isAlreadyPart =
@@ -188,13 +264,19 @@ export default function JoinWorkExpModal({
         color: "danger",
       });
     },
-    onSuccess: (res) => {
+    onSuccess: (res, variables) => {
       const data = res?.data?.data;
-      if (data?.token) {
-        StorageClass.setValue(STORAGE_KEYS.TOKEN, data.token);
+      const issuedToken: string | undefined = data?.token || res?.data?.token;
+
+      if (issuedToken) {
+        StorageClass.setValue(STORAGE_KEYS.TOKEN, issuedToken);
       }
+      StorageClass.setValue(STORAGE_KEYS.TP_TOKEN, "");
       if (data?.userId) {
         StorageClass.setValue(STORAGE_KEYS.USERID, data.userId);
+      }
+      if (variables.email) {
+        StorageClass.setValue(STORAGE_KEYS.USER_EMAIL, variables.email);
       }
       if (data?.details) {
         StorageClass.setValue(
@@ -203,18 +285,15 @@ export default function JoinWorkExpModal({
         );
       }
       dispatch({ type: "fetch" });
-      recordEnrolledTrack(track.id, resolvedWorkExpId);
 
-      addToast({
-        title: "Welcome!",
-        description: res?.data?.message || "Successfully enrolled in Work Experience",
-        color: "success",
+      // Automatically join the current work experience after creating the user
+      afterSignupMutation.mutate({
+        howDidYouHear: variables.howDidYouHear,
+        bootCampAttended: variables.bootCampAttended || "None",
+        wantSupport: variables.wantSupport,
+        workExperienceId: resolvedWorkExpId,
+        authToken: issuedToken,
       });
-
-      onClose();
-      setTimeout(() => {
-        router.push(destinationUrl);
-      }, 1500);
     },
   });
 
@@ -312,60 +391,6 @@ export default function JoinWorkExpModal({
     },
   });
 
-  // After-signup mutation: POST /work-experience/join
-  const afterSignupMutation = useMutation({
-    mutationFn: (payload: {
-      howDidYouHear: string;
-      bootCampAttended: string;
-      wantSupport: boolean;
-      workExperienceId: string;
-    }) => httpService.post("/work-experience/join", payload),
-    onError: (error: AxiosError) => {
-      const message = getErrorMessage(error);
-      const isAlreadyPart =
-        typeof message === "string" &&
-        (message.toLowerCase().includes("already part of this work experience") ||
-          message.toLowerCase().includes("already a member") ||
-          message.toLowerCase().includes("already enrolled") ||
-          message.toLowerCase().includes("already joined"));
-
-      if (isAlreadyPart) {
-        recordEnrolledTrack(resolvedWorkExpId, track.id);
-        addToast({
-          title: "Already Enrolled",
-          description: "You are already part of this work experience. Redirecting to your workspace...",
-          color: "primary",
-        });
-        onClose();
-        setTimeout(() => {
-          router.push(`/dashboard/workexperience/${resolvedWorkExpId}`);
-        }, 1500);
-        return;
-      }
-
-      addToast({
-        title: "Error",
-        description: message,
-        color: "danger",
-      });
-    },
-    onSuccess: (res) => {
-      dispatch({ type: "fetch" });
-      recordEnrolledTrack(track.id, resolvedWorkExpId);
-
-      addToast({
-        title: "Joined Program!",
-        description: res?.data?.message || "You have successfully joined the experience program",
-        color: "success",
-      });
-
-      onClose();
-      setTimeout(() => {
-        router.push(destinationUrl);
-      }, 1500);
-    },
-  });
-
   // Formik for unauthenticated users (before signup)
   const formikBefore = useFormik({
     initialValues: {
@@ -387,6 +412,7 @@ export default function JoinWorkExpModal({
         phone: values.phone,
         howDidYouHear: values.howDidYouHear,
         bootCampAttended: values.bootCampAttended || "None",
+        wantSupport: values.wantSupport,
       });
     },
   });
