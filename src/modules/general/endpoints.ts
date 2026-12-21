@@ -42,6 +42,8 @@ export const ENDPOINTS = {
   fileUploads: {
     upload_file: "/upload/file",
     upload_files: "/upload/files",
+    get_signed_url: (key: string) =>
+      `/upload/signed-url/${encodeURIComponent(key)}`,
   },
   notification: {
     get: "/notifications/user/unread",
