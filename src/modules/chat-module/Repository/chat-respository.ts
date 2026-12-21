@@ -30,6 +30,38 @@ export class ChatRepository extends BaseRepository {
     return response.data as GeneralResponse<Record<string, unknown>>;
   }
 
+  public async getWorkExperienceChats(
+    payload: RepositoryPayload<
+      null,
+      {
+        page?: number;
+        limit?: number;
+        workExperienceId?: string;
+        chatType?: string;
+      }
+    >
+  ): Promise<GeneralResponse<ChatModel[]>> {
+    const response = await this.httpClient.get(
+      this.baseEndpoint.get_work_experience_chats,
+      {
+        params: payload?.params,
+      }
+    );
+    return response.data as GeneralResponse<ChatModel[]>;
+  }
+
+  public async getChatByTypeId(
+    payload: RepositoryPayload<null, { typeId: string; chatType: string }>
+  ): Promise<GeneralResponse<ChatModel>> {
+    const response = await this.httpClient.get(
+      this.baseEndpoint.get_chat_by_type_id(
+        payload?.params?.typeId as string,
+        payload?.params?.chatType as string
+      )
+    );
+    return response.data as GeneralResponse<ChatModel>;
+  }
+
   public async getChatById(
     payload: RepositoryPayload<null, { id: string }>
   ): Promise<GeneralResponse<ChatModel>> {
@@ -72,7 +104,7 @@ export class ChatRepository extends BaseRepository {
     payload: RepositoryPayload<CreateChatMessageDto, { chatId: string }>
   ) {
     return this.httpClient.post(
-      this.baseEndpoint.get_chat_messages(payload?.params?.chatId as string),
+      this.baseEndpoint.send_message,
       payload.body
     );
   }

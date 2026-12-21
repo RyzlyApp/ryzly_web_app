@@ -42,7 +42,9 @@ export default function ChatInputBar({
     if (!canSend) return;
 
     if (onSendMessage) {
-      onSendMessage(message.trim());
+      const content = message.trim();
+      setMessage("");
+      onSendMessage(content);
       return;
     }
 
