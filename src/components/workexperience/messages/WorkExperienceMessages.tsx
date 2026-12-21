@@ -12,6 +12,8 @@ import { ChatCard } from "@/components/challenges";
 import useChatHook from "@/modules/chat-module/hooks/useChatHook";
 import { CHAT_TYPE } from "@/modules/chat-module/dto/Create-chat-dto";
 import { ChatModel } from "@/modules/chat-module/models/Chat-model";
+import chatRepository from "@/modules/chat-module/Repository/chat-respository";
+import { CreateChatMessageDto } from "@/modules/chat-module/dto/create-message-dto";
 import { MessageModel } from "@/modules/chat-module/models/Message-model";
 import { Socket } from "@/lib/socket-io";
 
@@ -39,6 +41,11 @@ export default function WorkExperienceMessages({
     setChat,
     messages,
     setMessages,
+    setMessage,
+    selectedFile,
+    setSelectedFile,
+    reply,
+    setReply,
     user,
     page,
     setPage,
@@ -68,7 +75,24 @@ export default function WorkExperienceMessages({
     setInitializing(true);
     setInitError(null);
     try {
-      // 1. Check user's existing chats
+      // 1. Try shared lookup by typeId (workexperienceId) first so all team members join the same chat
+      try {
+        const byType = await getChatByChallangeId(workexperienceId);
+        const sharedData = (byType?.data ?? byType) as unknown as Record<
+          string,
+          unknown
+        >;
+        const sharedChat = (sharedData?.data ??
+          sharedData) as unknown as ChatModel;
+        if (sharedChat?._id) {
+          setChat(sharedChat);
+          return;
+        }
+      } catch {
+        // Continue to user chats / create
+      }
+
+      // 2. Check user's existing chats
       try {
         const res = await getUserChats();
         const dataObj = res?.data as unknown;
@@ -97,37 +121,25 @@ export default function WorkExperienceMessages({
           return;
         }
       } catch {
-        // Continue to create/fetch fallback
+        // Continue to create
       }
 
-      // 2. Create or join WORK_EXPERIENCE chat
-      try {
-        const created = await createChat({
-          chatType: CHAT_TYPE.WORK_EXPERIENCE,
-          typeId: workexperienceId,
-          participantIds: [user._id],
-        });
+      // 3. Create WORK_EXPERIENCE chat if none exists yet
+      const created = await createChat({
+        chatType: CHAT_TYPE.WORK_EXPERIENCE,
+        typeId: workexperienceId,
+        participantIds: [user._id],
+      });
 
-        const createdData = (created?.data ?? created) as Record<
-          string,
-          unknown
-        >;
-        const createdChat = (createdData?.data ??
-          createdData) as unknown as ChatModel;
+      const createdData = (created?.data ?? created) as Record<
+        string,
+        unknown
+      >;
+      const createdChat = (createdData?.data ??
+        createdData) as unknown as ChatModel;
 
-        if (createdChat?._id) {
-          setChat(createdChat);
-          return;
-        }
-      } catch {
-        // Fall through to challenge/typeId lookup
-      }
-
-      // 3. Fallback lookup by typeId
-      const byType = await getChatByChallangeId(workexperienceId);
-      const fallbackChat = (byType?.data ?? byType) as unknown as ChatModel;
-      if (fallbackChat?._id) {
-        setChat(fallbackChat);
+      if (createdChat?._id) {
+        setChat(createdChat);
       } else {
         setInitError("Could not connect to team chat.");
       }
@@ -163,7 +175,12 @@ export default function WorkExperienceMessages({
       }
       try {
         const res = await getChatMessages(chat._id);
-        const fetched = Array.isArray(res?.data) ? res.data : [];
+        const msgData = res?.data as unknown;
+        const fetched = Array.isArray(msgData)
+          ? (msgData as MessageModel[])
+          : Array.isArray((msgData as Record<string, unknown>)?.data)
+          ? ((msgData as Record<string, unknown>).data as MessageModel[])
+          : [];
         if (!cancelled) {
           setMessages((prev) => {
             const merged =
@@ -282,6 +299,68 @@ export default function WorkExperienceMessages({
         top: scrollRef.current.scrollHeight,
         behavior: "smooth",
       });
+    }
+  };
+
+  const handleSendMessage = async (text: string) => {
+    if (!chat?._id) return;
+    if (!text.trim() && selectedFile.length === 0) return;
+
+    const regex = /(@[a-zA-Z0-9_]+)/g;
+    const mentions = (text.match(regex) || []).map((m) => m.slice(1));
+
+    const composedMessage: CreateChatMessageDto = {
+      chatId: chat._id,
+      message: text.trim() || " ",
+      messageType: "TEXT",
+      isReply: reply !== null,
+      replyTo: reply ? reply._id : undefined,
+      mentions,
+    };
+
+    try {
+      if (selectedFile.length > 0) {
+        const formData = new FormData();
+        formData.append("file", selectedFile[0]);
+        const uploadRes = await chatRepository.uploadImage({
+          body: formData,
+          params: undefined,
+        });
+        if (uploadRes?.data?.url) {
+          composedMessage.files = [uploadRes.data.url];
+          composedMessage.messageType = "HAS_FILE";
+        }
+      }
+
+      const response = await chatRepository.sendMessage({
+        body: composedMessage,
+        params: { chatId: chat._id },
+      });
+
+      const createdMsg = (response?.data?.data ??
+        response?.data) as MessageModel | undefined;
+
+      if (createdMsg?._id) {
+        setMessages((prev) =>
+          uniqBy([...prev, createdMsg], "_id").sort(
+            (a, b) =>
+              new Date(a.createdAt).getTime() -
+              new Date(b.createdAt).getTime()
+          )
+        );
+      } else if (Socket.connected) {
+        Socket.emit("chat", { ...composedMessage, user });
+      }
+
+      setMessage("");
+      setSelectedFile([]);
+      setReply(null);
+
+      requestAnimationFrame(() => {
+        scrollToBottom();
+      });
+    } catch (err) {
+      console.error("Failed to send message:", err);
     }
   };
 
@@ -566,7 +645,7 @@ export default function WorkExperienceMessages({
 
         {/* BOTTOM INPUT BAR */}
         <div className="shrink-0 w-full border-t border-gray-100 py-2.5 sm:py-3 px-3 sm:px-5 bg-white">
-          <ChatInputBar disabled={!chat?._id} />
+          <ChatInputBar disabled={!chat?._id} onSendMessage={handleSendMessage} />
         </div>
       </div>
     </div>

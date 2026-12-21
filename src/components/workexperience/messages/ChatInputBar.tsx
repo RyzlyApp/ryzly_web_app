@@ -43,7 +43,6 @@ export default function ChatInputBar({
 
     if (onSendMessage) {
       onSendMessage(message.trim());
-      setMessage("");
       return;
     }
 
