@@ -2,6 +2,7 @@ export const ENDPOINTS = {
   chats: {
     chat: "/chat",
     get_work_experience_chats: "/chat/work-experience",
+    create_work_experience_one_to_one_chat: "/chat/work-experience",
     get_chat_by_id: (id: string) => `/chat/${id}`,
     get_chat_by_challenge_id: (challengeId: string) =>
       `/chat/challenge/${challengeId}`,
@@ -44,6 +45,9 @@ export const ENDPOINTS = {
     upload_files: "/upload/files",
     get_signed_url: (key: string) =>
       `/upload/signed-url/${encodeURIComponent(key)}`,
+  },
+  workExperience: {
+    get_participants: (id: string) => `/work-experience/${id}/participants`,
   },
   notification: {
     get: "/notifications/user/unread",

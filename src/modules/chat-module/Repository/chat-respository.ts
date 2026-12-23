@@ -1,6 +1,9 @@
 import { BaseRepository } from "@/dal";
 import { RepositoryPayload } from "@/modules/general/Repository-payload";
-import { CreateChatDto } from "../dto/Create-chat-dto";
+import {
+  CreateChatDto,
+  CreateWorkExperienceOneToOneChatDto,
+} from "../dto/Create-chat-dto";
 import { ENDPOINTS } from "@/modules/general/endpoints";
 import { CreateChatMessageDto } from "../dto/create-message-dto";
 import { GeneralResponse } from "@/modules/general/General-response";
@@ -48,6 +51,28 @@ export class ChatRepository extends BaseRepository {
       }
     );
     return response.data as GeneralResponse<ChatModel[]>;
+  }
+
+  public async createWorkExperienceOneToOneChat(
+    payload: RepositoryPayload<
+      CreateWorkExperienceOneToOneChatDto,
+      Record<string, never>
+    >
+  ): Promise<GeneralResponse<ChatModel>> {
+    const response = await this.httpClient.post(
+      this.baseEndpoint.create_work_experience_one_to_one_chat,
+      payload.body
+    );
+    return response.data as GeneralResponse<ChatModel>;
+  }
+
+  public async getWorkExperienceParticipants(
+    payload: RepositoryPayload<null, { id: string }>
+  ): Promise<GeneralResponse<Record<string, unknown>[]>> {
+    const response = await this.httpClient.get(
+      ENDPOINTS.workExperience.get_participants(payload?.params?.id as string)
+    );
+    return response.data as GeneralResponse<Record<string, unknown>[]>;
   }
 
   public async getChatByTypeId(
