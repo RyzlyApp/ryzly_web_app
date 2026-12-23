@@ -12,3 +12,10 @@ export interface CreateChatDto {
   participantIds?: string[];
   challengeId?: string;
 }
+
+export interface CreateWorkExperienceOneToOneChatDto {
+  chatType: CHAT_TYPE.ONE_TO_ONE;
+  typeId: string;
+  participantIds: string[];
+  workExperienceId: string;
+}

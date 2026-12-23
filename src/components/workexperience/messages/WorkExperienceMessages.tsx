@@ -19,6 +19,34 @@ import { Socket } from "@/lib/socket-io";
 
 export type MessageFilter = "all" | "direct" | "team";
 
+interface ParticipantUser {
+  _id?: string;
+  role?: string;
+  track?: string;
+  userId?: {
+    _id?: string;
+    firstName?: string;
+    lastName?: string;
+    fullName?: string;
+    profilePicture?: string;
+    username?: string;
+    email?: string;
+  };
+  user?: {
+    _id?: string;
+    firstName?: string;
+    lastName?: string;
+    fullName?: string;
+    profilePicture?: string;
+    username?: string;
+  };
+  firstName?: string;
+  lastName?: string;
+  fullName?: string;
+  profilePicture?: string;
+  username?: string;
+}
+
 interface ChatListItem extends ChatModel {
   name?: string;
   title?: string;
@@ -35,6 +63,19 @@ interface ChatListItem extends ChatModel {
   };
 }
 
+interface DirectMemberEntry {
+  key: string;
+  kind: "team" | "direct";
+  chat?: ChatListItem;
+  participant?: ParticipantUser;
+  participantId?: string;
+  title: string;
+  subtitle: string;
+  avatarUrl?: string;
+  lastMessageText?: string;
+  timestamp?: string;
+}
+
 interface WorkExperienceMessagesProps {
   workexperienceId?: string;
   initialConversationId?: string;
@@ -47,6 +88,14 @@ export default function WorkExperienceMessages({
   const [searchQuery, setSearchQuery] = useState("");
   const [mobileView, setMobileView] = useState<"list" | "chat">("chat");
   const [conversations, setConversations] = useState<ChatListItem[]>([]);
+  const [participants, setParticipants] = useState<ParticipantUser[]>([]);
+  const [creatingDirectChatId, setCreatingDirectChatId] = useState<
+    string | null
+  >(null);
+  const [selectedParticipantId, setSelectedParticipantId] = useState<
+    string | null
+  >(null);
+  const [chatError, setChatError] = useState<string | null>(null);
   const [loadingChats, setLoadingChats] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -82,22 +131,30 @@ export default function WorkExperienceMessages({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Load all chats for this work experience via GET /chat/work-experience
+  // Load all chats (GET /chat/work-experience) & participants (GET /work-experience/{id}/participants)
   const loadWorkExperienceChats = useCallback(async () => {
     if (!workexperienceId) return;
 
     setLoadingChats(true);
     try {
-      const res = await chatRepository.getWorkExperienceChats({
-        body: null,
-        params: {
-          workExperienceId: workexperienceId,
-          page: 1,
-          limit: 50,
-        },
-      });
+      const [chatsRes, participantsRes] = await Promise.all([
+        chatRepository.getWorkExperienceChats({
+          body: null,
+          params: {
+            workExperienceId: workexperienceId,
+            page: 1,
+            limit: 50,
+          },
+        }),
+        chatRepository
+          .getWorkExperienceParticipants({
+            body: null,
+            params: { id: workexperienceId },
+          })
+          .catch(() => null),
+      ]);
 
-      const rawData = res?.data as unknown;
+      const rawData = chatsRes?.data as unknown;
       let list: ChatListItem[] = Array.isArray(rawData)
         ? (rawData as ChatListItem[])
         : Array.isArray((rawData as Record<string, unknown>)?.data)
@@ -105,6 +162,25 @@ export default function WorkExperienceMessages({
         : Array.isArray((rawData as Record<string, unknown>)?.chats)
         ? ((rawData as Record<string, unknown>).chats as ChatListItem[])
         : [];
+
+      const rawParticipants = ((participantsRes as unknown as Record<
+        string,
+        unknown
+      >)?.data ?? participantsRes) as unknown;
+      const participantsObj = rawParticipants as Record<string, unknown>;
+      const nestedParticipantsObj = participantsObj?.data as
+        | Record<string, unknown>
+        | undefined;
+      const participantList: ParticipantUser[] = Array.isArray(rawParticipants)
+        ? (rawParticipants as ParticipantUser[])
+        : Array.isArray(participantsObj?.participants)
+        ? (participantsObj.participants as ParticipantUser[])
+        : Array.isArray(nestedParticipantsObj?.participants)
+        ? (nestedParticipantsObj.participants as ParticipantUser[])
+        : Array.isArray(participantsObj?.data)
+        ? (participantsObj.data as ParticipantUser[])
+        : [];
+      setParticipants(participantList);
 
       // Ensure the shared WORK_EXPERIENCE team chat is present via GET /chat/{typeId}/{chatType}
       const hasTeamChat = list.some(
@@ -187,6 +263,7 @@ export default function WorkExperienceMessages({
     const loadMessages = async () => {
       if (page === 1) {
         setLoadingMessages(true);
+        setChatError(null);
       }
       try {
         const res = await getChatMessages(chat._id);
@@ -218,6 +295,17 @@ export default function WorkExperienceMessages({
         }
       } catch (err) {
         console.error("Failed to load chat messages:", err);
+        if (!cancelled) {
+          const axiosErr = err as {
+            response?: { data?: { message?: string } };
+            message?: string;
+          };
+          const errMsg =
+            axiosErr?.response?.data?.message || axiosErr?.message || null;
+          if (errMsg) {
+            setChatError(errMsg);
+          }
+        }
       } finally {
         if (!cancelled) {
           setLoadingMessages(false);
@@ -289,6 +377,47 @@ export default function WorkExperienceMessages({
       Socket.off(deleteEvent, handleDeleteMessage);
     };
   }, [chat?._id, setMessages]);
+
+  // Listen for real-time updates on all loaded chats to keep sidebar previews fresh
+  useEffect(() => {
+    if (conversations.length === 0) return;
+
+    if (!Socket.connected) {
+      const latestToken = Cookies.get("accesstoken");
+      if (latestToken) {
+        Socket.auth = { token: `Bearer ${latestToken}` };
+      }
+      Socket.connect();
+    }
+
+    const listeners = conversations.map((conv) => {
+      const eventName = `chat:${conv._id}`;
+      const handler = (item: MessageModel) => {
+        setConversations((prev) =>
+          prev.map((c) =>
+            c._id === conv._id
+              ? {
+                  ...c,
+                  lastMessage: {
+                    message: item.message,
+                    createdAt: item.createdAt,
+                    sender: { firstName: item.sender?.firstName },
+                  },
+                }
+              : c
+          )
+        );
+      };
+      Socket.on(eventName, handler);
+      return { eventName, handler };
+    });
+
+    return () => {
+      listeners.forEach(({ eventName, handler }) => {
+        Socket.off(eventName, handler);
+      });
+    };
+  }, [conversations]);
 
   // Periodic sync + window focus refresh so all team members see each other's messages
   useEffect(() => {
@@ -402,8 +531,13 @@ export default function WorkExperienceMessages({
           body: composedMessage,
           params: { chatId: chat._id },
         });
-        const createdMsg = (response?.data?.data ??
-          response?.data) as MessageModel | undefined;
+        const rawSent = (response?.data ?? response) as unknown as Record<
+          string,
+          unknown
+        >;
+        const createdMsg = (rawSent?.data ?? rawSent) as
+          | MessageModel
+          | undefined;
         if (createdMsg?._id) {
           setMessages((prev) =>
             uniqBy([...prev, createdMsg], "_id").sort(
@@ -470,31 +604,240 @@ export default function WorkExperienceMessages({
       };
     }
 
-    const otherUser = conv.participants?.find((p) => p._id !== user?._id);
-    const fullName = otherUser
-      ? `${otherUser.firstName || ""} ${otherUser.lastName || ""}`.trim()
-      : "";
+    const otherFromConv = conv.participants?.find((p) => p._id !== user?._id);
+    if (otherFromConv && (otherFromConv.firstName || otherFromConv.lastName)) {
+      return {
+        title: `${otherFromConv.firstName || ""} ${
+          otherFromConv.lastName || ""
+        }`.trim(),
+        subtitle: "Direct Message",
+        isTeam: false,
+        avatarUrl: otherFromConv.profilePicture,
+      };
+    }
+
+    // Resolve user details from loaded work experience participants
+    const otherIdFromConv = (conv.participantIds || [])
+      .map((pid) =>
+        typeof pid === "string"
+          ? pid
+          : (pid as unknown as { _id?: string })?._id || ""
+      )
+      .find((pid) => pid && pid !== user?._id);
+
+    const targetId =
+      otherIdFromConv ||
+      (chat?._id === conv._id ? selectedParticipantId : null);
+
+    if (targetId) {
+      const matched = participants.find(
+        (p) => getParticipantInfo(p).id === targetId
+      );
+      if (matched) {
+        const info = getParticipantInfo(matched);
+        return {
+          title: info.title,
+          subtitle: info.subtitle,
+          isTeam: false,
+          avatarUrl: info.avatarUrl,
+        };
+      }
+    }
+
     return {
-      title: fullName || conv.title || conv.name || "Direct Message",
+      title: conv.title || conv.name || "Direct Message",
       subtitle: "Direct Message",
       isTeam: false,
-      avatarUrl: otherUser?.profilePicture,
+      avatarUrl: otherFromConv?.profilePicture,
     };
   };
 
-  const filteredConversations = conversations.filter((conv) => {
-    if (filter === "direct" && conv.chatType !== CHAT_TYPE.ONE_TO_ONE) {
-      return false;
+  const getParticipantInfo = (p: ParticipantUser) => {
+    const u = p.userId || p.user || p;
+    const id = u?._id || p._id || "";
+    const title =
+      `${u?.firstName || ""} ${u?.lastName || ""}`.trim() ||
+      u?.fullName ||
+      u?.username ||
+      "Team Member";
+    return {
+      id,
+      title,
+      subtitle: u?.username || p.role || p.track || "Team Member",
+      avatarUrl: u?.profilePicture,
+    };
+  };
+
+  const handleSelectEntry = async (entry: DirectMemberEntry) => {
+    setChatError(null);
+    if (entry.kind === "team") {
+      setSelectedParticipantId(null);
+      if (entry.chat?._id) {
+        setChat(entry.chat);
+        setMobileView("chat");
+      }
+      return;
     }
-    if (filter === "team" && conv.chatType !== CHAT_TYPE.WORK_EXPERIENCE) {
-      return false;
+
+    if (entry.participantId) {
+      setSelectedParticipantId(entry.participantId);
     }
+
+    if (!workexperienceId || !entry.participantId) {
+      if (entry.chat?._id) {
+        setChat(entry.chat);
+        setMobileView("chat");
+      }
+      return;
+    }
+
+    setCreatingDirectChatId(entry.participantId);
+    try {
+      const res = await chatRepository.createWorkExperienceOneToOneChat({
+        body: {
+          chatType: CHAT_TYPE.ONE_TO_ONE,
+          typeId: workexperienceId,
+          participantIds: [entry.participantId],
+          workExperienceId: workexperienceId,
+        },
+        params: {},
+      });
+
+      const rawRes = (res?.data ?? res) as unknown as Record<string, unknown>;
+      const candidate = (rawRes?.data ??
+        rawRes?.chat ??
+        rawRes) as unknown as ChatListItem;
+
+      if (candidate?._id) {
+        const enrichedChat: ChatListItem = {
+          ...candidate,
+          chatType: candidate.chatType || CHAT_TYPE.ONE_TO_ONE,
+          participantIds:
+            candidate.participantIds && candidate.participantIds.length > 0
+              ? candidate.participantIds
+              : [user?._id || "", entry.participantId].filter(Boolean),
+        };
+        setConversations((prev) => uniqBy([...prev, enrichedChat], "_id"));
+        setChat(enrichedChat);
+        setMobileView("chat");
+      } else {
+        setChatError("Could not open direct chat with this user.");
+      }
+    } catch (err) {
+      console.error("Failed to create one-to-one work experience chat:", err);
+      const axiosErr = err as {
+        response?: { data?: { message?: string } };
+        message?: string;
+      };
+      setChatError(
+        axiosErr?.response?.data?.message ||
+          axiosErr?.message ||
+          "Failed to open direct chat."
+      );
+    } finally {
+      setCreatingDirectChatId(null);
+    }
+  };
+
+  // Build unified sidebar entries: Team chat + Direct team members (merged with existing 1-to-1 chats)
+  const sidebarEntries: DirectMemberEntry[] = [];
+  const teamConv = conversations.find(
+    (c) => c.chatType === CHAT_TYPE.WORK_EXPERIENCE
+  );
+  if (teamConv) {
+    const meta = getConversationMeta(teamConv);
+    const isSelected = chat?._id === teamConv._id;
+    sidebarEntries.push({
+      key: teamConv._id,
+      kind: "team",
+      chat: teamConv,
+      title: meta.title,
+      subtitle: meta.subtitle,
+      lastMessageText:
+        isSelected && messages.length > 0
+          ? messages[messages.length - 1]?.message
+          : teamConv.lastMessage?.message,
+      timestamp:
+        isSelected && messages.length > 0
+          ? messages[messages.length - 1]?.createdAt
+          : teamConv.lastMessage?.createdAt || teamConv.updatedAt,
+    });
+  }
+
+  const directChats = conversations.filter(
+    (c) => c.chatType === CHAT_TYPE.ONE_TO_ONE
+  );
+  const matchedDirectChatIds = new Set<string>();
+
+  participants.forEach((p) => {
+    const info = getParticipantInfo(p);
+    if (!info.id || info.id === user?._id) return;
+
+    const existingChat = directChats.find(
+      (c) =>
+        c.participantIds?.some((pid) =>
+          typeof pid === "string"
+            ? pid === info.id
+            : (pid as unknown as { _id?: string })?._id === info.id
+        ) ||
+        c.participants?.some((cp) => cp._id === info.id)
+    );
+    if (existingChat?._id) {
+      matchedDirectChatIds.add(existingChat._id);
+    }
+    const isSelected = Boolean(existingChat && chat?._id === existingChat._id);
+
+    sidebarEntries.push({
+      key: existingChat?._id || `participant-${info.id}`,
+      kind: "direct",
+      chat: existingChat,
+      participant: p,
+      participantId: info.id,
+      title: info.title,
+      subtitle: info.subtitle,
+      avatarUrl: info.avatarUrl,
+      lastMessageText:
+        isSelected && messages.length > 0
+          ? messages[messages.length - 1]?.message
+          : existingChat?.lastMessage?.message,
+      timestamp:
+        isSelected && messages.length > 0
+          ? messages[messages.length - 1]?.createdAt
+          : existingChat?.lastMessage?.createdAt || existingChat?.updatedAt,
+    });
+  });
+
+  // Include any remaining 1-to-1 chats not matched in participants list
+  directChats.forEach((conv) => {
+    if (matchedDirectChatIds.has(conv._id)) return;
+    const meta = getConversationMeta(conv);
+    const isSelected = chat?._id === conv._id;
+    sidebarEntries.push({
+      key: conv._id,
+      kind: "direct",
+      chat: conv,
+      title: meta.title,
+      subtitle: meta.subtitle,
+      avatarUrl: meta.avatarUrl,
+      lastMessageText:
+        isSelected && messages.length > 0
+          ? messages[messages.length - 1]?.message
+          : conv.lastMessage?.message,
+      timestamp:
+        isSelected && messages.length > 0
+          ? messages[messages.length - 1]?.createdAt
+          : conv.lastMessage?.createdAt || conv.updatedAt,
+    });
+  });
+
+  const filteredEntries = sidebarEntries.filter((entry) => {
+    if (filter === "direct" && entry.kind !== "direct") return false;
+    if (filter === "team" && entry.kind !== "team") return false;
     if (searchQuery.trim()) {
-      const meta = getConversationMeta(conv);
       const q = searchQuery.toLowerCase();
       return (
-        meta.title.toLowerCase().includes(q) ||
-        Boolean(conv.lastMessage?.message?.toLowerCase().includes(q))
+        entry.title.toLowerCase().includes(q) ||
+        Boolean(entry.lastMessageText?.toLowerCase().includes(q))
       );
     }
     return true;
@@ -564,7 +907,7 @@ export default function WorkExperienceMessages({
             <div className="flex-1 flex items-center justify-center">
               <Spinner size="sm" color="primary" />
             </div>
-          ) : filteredConversations.length === 0 ? (
+          ) : filteredEntries.length === 0 ? (
             <div className="flex flex-col items-center justify-center flex-1 p-6 text-center text-[#64748B] gap-2">
               <Image
                 src="/icons/sad.png"
@@ -575,61 +918,57 @@ export default function WorkExperienceMessages({
               />
               <span className="text-xs font-medium">
                 {filter === "direct"
-                  ? "No direct messages yet"
+                  ? "No team members found"
                   : "No messages found"}
               </span>
             </div>
           ) : (
-            filteredConversations.map((conv) => {
-              const meta = getConversationMeta(conv);
-              const isSelected = chat?._id === conv._id;
-              const previewText =
-                isSelected && messages.length > 0
-                  ? messages[messages.length - 1]?.message
-                  : conv.lastMessage?.message;
-              const previewTime =
-                isSelected && messages.length > 0
-                  ? messages[messages.length - 1]?.createdAt
-                  : conv.lastMessage?.createdAt || conv.updatedAt;
+            filteredEntries.map((entry) => {
+              const isSelected = Boolean(
+                entry.chat?._id && chat?._id === entry.chat._id
+              );
+              const isCreating =
+                Boolean(entry.participantId) &&
+                creatingDirectChatId === entry.participantId;
 
               return (
                 <button
-                  key={conv._id}
+                  key={entry.key}
                   type="button"
-                  onClick={() => {
-                    setChat(conv);
-                    setMobileView("chat");
-                  }}
-                  className={`w-full flex items-center justify-between p-3 rounded-2xl transition-all text-left cursor-pointer ${
+                  disabled={isCreating}
+                  onClick={() => handleSelectEntry(entry)}
+                  className={`w-full flex items-center justify-between p-3 rounded-2xl transition-all text-left cursor-pointer disabled:opacity-60 ${
                     isSelected
                       ? "bg-[#F2F4FF] border border-[#EEF0FF] shadow-xs"
                       : "hover:bg-gray-50 border border-transparent"
                   }`}
                 >
                   <div className="flex items-center gap-3 overflow-hidden">
-                    {meta.isTeam ? (
+                    {entry.kind === "team" ? (
                       <div className="w-10 h-10 rounded-xl bg-[#5160E7] text-white font-bold text-sm flex items-center justify-center shrink-0">
                         <RiTeamLine size={18} />
                       </div>
                     ) : (
                       <Avatar
-                        name={meta.title}
-                        src={meta.avatarUrl}
+                        name={entry.title}
+                        src={entry.avatarUrl}
                         className="w-10 h-10 text-xs font-bold shrink-0"
                       />
                     )}
                     <div className="flex flex-col overflow-hidden">
                       <span className="text-xs sm:text-sm font-bold text-[#1D1348] truncate">
-                        {meta.title}
+                        {entry.title}
                       </span>
                       <span className="text-[11px] sm:text-xs text-[#475467] truncate mt-0.5">
-                        {previewText || meta.subtitle}
+                        {isCreating
+                          ? "Opening chat..."
+                          : entry.lastMessageText || entry.subtitle}
                       </span>
                     </div>
                   </div>
-                  {previewTime && (
+                  {entry.timestamp && (
                     <span className="text-[10px] sm:text-[11px] text-[#64748B] shrink-0 ml-2">
-                      {formatTime(previewTime)}
+                      {formatTime(entry.timestamp)}
                     </span>
                   )}
                 </button>
@@ -689,9 +1028,13 @@ export default function WorkExperienceMessages({
 
         {/* Conversation Body Wrapper */}
         <div className="relative flex-1 min-h-0 flex flex-col">
-          {loadingChats || loadingMessages ? (
+          {loadingChats || loadingMessages || creatingDirectChatId ? (
             <div className="flex-1 min-h-0 flex items-center justify-center">
               <Spinner size="md" color="primary" />
+            </div>
+          ) : chatError ? (
+            <div className="flex-1 min-h-0 flex flex-col items-center justify-center text-center py-8 px-6 gap-2">
+              <p className="text-sm text-[#475467]">{chatError}</p>
             </div>
           ) : messages.length === 0 ? (
             <div className="flex-1 min-h-0 flex flex-col items-center justify-center text-center py-8 px-6 sm:px-8 overflow-y-auto my-auto">
@@ -706,11 +1049,14 @@ export default function WorkExperienceMessages({
                 />
               </div>
               <h2 className="text-lg sm:text-2xl font-bold text-[#1D1348] tracking-tight">
-                Start a conversation with your team
+                {activeMeta.isTeam
+                  ? "Start a conversation with your team"
+                  : `Start a conversation with ${activeMeta.title}`}
               </h2>
               <p className="text-xs sm:text-sm text-[#475467] max-w-sm mt-2 leading-relaxed">
-                This is the beginning of your work experience chat. Say hi, ask
-                a question or discuss your work.
+                {activeMeta.isTeam
+                  ? "This is the beginning of your work experience team chat. Say hi, ask a question or discuss your work."
+                  : `This is the beginning of your direct conversation with ${activeMeta.title}. Say hi, ask a question or discuss your work.`}
               </p>
             </div>
           ) : (
