@@ -6,6 +6,9 @@ import { Button, Skeleton } from "@heroui/react";
 import {
   useSingleTask,
   useWorkExperienceProgress,
+  useExperienceSubmissions,
+  resolveTaskStageId,
+  useResolvedTalentId,
 } from "@/hook/useWorkExperience";
 
 interface WorkTaskDetailsProps {
@@ -20,7 +23,23 @@ export default function WorkTaskDetails({
   const submissionUrl = `/dashboard/workexperience/${workexperienceId}/work/${workId}/submission`;
   const feedbackUrl = `/dashboard/workexperience/${workexperienceId}/work/${workId}/feedback`;
   const { data: task, isLoading } = useSingleTask(workId);
-  const { data: progressData } = useWorkExperienceProgress(workexperienceId);
+  const { data: progressData, isLoading: isProgressLoading } =
+    useWorkExperienceProgress(workexperienceId);
+  const { talentId } = useResolvedTalentId();
+
+  const stageId = useMemo(
+    () => resolveTaskStageId(task, progressData, workId),
+    [task, progressData, workId]
+  );
+  const isStageReady = Boolean(stageId) || (!isLoading && !isProgressLoading);
+
+  const { data: submissionsData } = useExperienceSubmissions({
+    workExperienceId: workexperienceId,
+    stageId: stageId || undefined,
+    taskId: workId,
+    talentId,
+    enabled: Boolean(workexperienceId && workId && talentId && isStageReady),
+  });
 
   const progressTask = useMemo(() => {
     const stages = progressData?.workExperience?.stages ?? [];
@@ -33,19 +52,24 @@ export default function WorkTaskDetails({
     return null;
   }, [progressData, workId]);
 
+  const latestSubmission = useMemo(() => {
+    if (!submissionsData || submissionsData.submissions.length === 0) {
+      return null;
+    }
+    return submissionsData.submissions[0] ?? null;
+  }, [submissionsData]);
+
   const overviewText =
     task?.overview || task?.description || progressTask?.description || "";
   const steps = Array.isArray(task?.steps) ? task.steps.filter(Boolean) : [];
   const deliverableText = task?.expectedDeliverable || task?.deliverable || "";
-  const hasSubmission = Boolean(
-    progressTask?.latestSubmission ||
-      (Array.isArray(task?.submissions) && task.submissions.length > 0)
-  );
+  const hasSubmission = Boolean(latestSubmission);
   const hasFeedback = Boolean(
-    progressTask?.gradeStatus === "PASSED" ||
-      progressTask?.gradeStatus === "NEEDS_IMPROVEMENT" ||
-      progressTask?.latestSubmission?.feedback ||
-      typeof progressTask?.latestSubmission?.passed === "boolean"
+    latestSubmission &&
+      (latestSubmission.feedback ||
+        typeof latestSubmission.passed === "boolean" ||
+        (Array.isArray(latestSubmission.gradingHistory) &&
+          latestSubmission.gradingHistory.length > 0))
   );
 
   if (isLoading) {

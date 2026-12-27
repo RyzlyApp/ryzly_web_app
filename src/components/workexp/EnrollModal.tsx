@@ -82,9 +82,7 @@ export default function EnrollModal({
             ) : (
               <div>
                 <span className="px-3 py-1 bg-[#EEF0FF] text-[#5160E7] text-xs font-bold rounded-full uppercase tracking-wider">
-                  {selectedTrack
-                    ? `${selectedTrack.title} • Cohort 4`
-                    : "Cohort 4 Enrollment"}
+                  {selectedTrack && selectedTrack.title}
                 </span>
                 <h3 className="mt-3 text-2xl font-bold text-[#1D1348]">
                   Start Your Experience

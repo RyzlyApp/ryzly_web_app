@@ -1,17 +1,24 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useAtomValue } from "jotai";
 import httpService from "@/helper/services/httpService";
+import { userAtom } from "@/helper/atom/user";
+import StorageClass from "@/dal/storage/StorageClass";
+import { STORAGE_KEYS } from "@/dal/storage/StorageKeys";
 import {
   IPublishedWorkExperience,
   IJoinedWorkExperience,
   IWorkExperienceProgressResponse,
   IWorkExperienceStage,
   IWorkExperienceTask,
+  IWorkExperienceTaskSubmission,
+  IExperienceSubmissionsResponse,
   IStageTasksResponse,
   ITaskSubmissionPayload,
   IStandup,
   ITeamStandupsResponse,
+  StageProgress,
 } from "@/helper/model/workExperience";
 import type { CurrentTask, StageItem } from "@/components/workexperience/types";
 
@@ -31,13 +38,103 @@ export interface DerivedExperienceProgress {
   currentStageLocked: boolean;
 }
 
-const isTaskCompleted = (task: IWorkExperienceTask): boolean =>
-  Boolean(
+export type EffectiveStageProgress = StageProgress | "NO_TASKS";
+
+export const getActiveStageTasks = (
+  stage?: IWorkExperienceStage | null
+): IWorkExperienceTask[] => {
+  if (!stage || !Array.isArray(stage.tasks)) return [];
+  return stage.tasks.filter((task) => !task.isDeleted && !task.deleted);
+};
+
+export const isSubmissionPassed = (
+  submission?: IWorkExperienceTaskSubmission | null
+): boolean => {
+  if (!submission) return false;
+  const history = Array.isArray(submission.gradingHistory)
+    ? submission.gradingHistory
+    : [];
+  const latestHistoryEntry =
+    history.length > 0 ? history[history.length - 1] : null;
+  const resolvedPassed =
+    typeof submission.passed === "boolean"
+      ? submission.passed
+      : latestHistoryEntry?.passed;
+
+  if (resolvedPassed === true) return true;
+  if (resolvedPassed === false) return false;
+
+  const subStatus = (submission.status || "").toLowerCase();
+  return (
+    subStatus === "passed" ||
+    subStatus === "approved" ||
+    subStatus === "completed"
+  );
+};
+
+export const isTaskFinished = (
+  task?: IWorkExperienceTask | null,
+  submission?: IWorkExperienceTaskSubmission | null
+): boolean => {
+  if (submission) {
+    return isSubmissionPassed(submission);
+  }
+  if (!task) return false;
+  return Boolean(
     task.gradeStatus === "PASSED" ||
       task.isCompleted ||
       task.completed ||
-      task.status === "completed"
+      task.status === "completed" ||
+      isSubmissionPassed(task.latestSubmission)
   );
+};
+
+export const getEffectiveStageProgress = (
+  stage?: IWorkExperienceStage | null,
+  submissionsByTaskId?: Map<string, IWorkExperienceTaskSubmission>
+): EffectiveStageProgress => {
+  if (!stage) return "NO_TASKS";
+  if (stage.progress === "LOCKED") return "LOCKED";
+
+  const activeTasks = getActiveStageTasks(stage);
+  if (activeTasks.length === 0) {
+    return "NO_TASKS";
+  }
+
+  if (submissionsByTaskId && submissionsByTaskId.size > 0) {
+    const allPassed = activeTasks.every((task) => {
+      const taskId = task._id || task.id || "";
+      const sub = taskId ? submissionsByTaskId.get(taskId) ?? null : null;
+      return isTaskFinished(task, sub);
+    });
+    if (allPassed) return "COMPLETED";
+  }
+
+  if (stage.progress === "COMPLETED") {
+    return "COMPLETED";
+  }
+  if (stage.progress === "IN_PROGRESS") {
+    return "IN_PROGRESS";
+  }
+  if (stage.progress === "TODO") {
+    return "TODO";
+  }
+
+  if (activeTasks.every((task) => isTaskFinished(task))) {
+    return "COMPLETED";
+  }
+  if (
+    activeTasks.some(
+      (task) => isTaskFinished(task) || Boolean(task.latestSubmission)
+    )
+  ) {
+    return "IN_PROGRESS";
+  }
+  return "TODO";
+};
+
+const isTaskCompleted = (task: IWorkExperienceTask): boolean =>
+  isTaskFinished(task);
 
 const isProgressResponse = (
   input?: IWorkExperienceProgressResponse | IPublishedWorkExperience | null
@@ -59,63 +156,75 @@ export const deriveExperienceProgress = (
     ? experience.stages.filter((stage) => !stage.isDeleted && !stage.deleted)
     : [];
 
-  const hasBackendStageProgress = activeStages.some((stage) =>
-    Boolean(stage.progress)
+  const effectiveStageProgresses = activeStages.map((stage) =>
+    getEffectiveStageProgress(stage)
   );
 
-  const stageCompletionFlags = activeStages.map((stage) => {
-    if (stage.progress) {
-      return stage.progress === "COMPLETED";
-    }
-    const activeTasks = Array.isArray(stage.tasks)
-      ? stage.tasks.filter((task) => !task.isDeleted && !task.deleted)
-      : [];
-    return activeTasks.length > 0 && activeTasks.every(isTaskCompleted);
-  });
+  const stageCompletionFlags = effectiveStageProgresses.map(
+    (progress) => progress === "COMPLETED"
+  );
 
-  const completedStagesCount = hasBackendStageProgress
-    ? stageCompletionFlags.filter(Boolean).length
-    : progressResp && Array.isArray(progressResp.completedStages)
-    ? progressResp.completedStages.length
-    : stageCompletionFlags.filter(Boolean).length;
-
+  const completedStagesCount = stageCompletionFlags.filter(Boolean).length;
   const totalStages = activeStages.length;
+  const stagesWithTasksCount = activeStages.filter(
+    (stage) => getActiveStageTasks(stage).length > 0
+  ).length;
+  const completableStagesCount = activeStages.filter(
+    (stage, idx) =>
+      getActiveStageTasks(stage).length > 0 ||
+      effectiveStageProgresses[idx] === "LOCKED"
+  ).length;
+
   const progressPercentage =
-    totalStages > 0 ? Math.round((completedStagesCount / totalStages) * 100) : 0;
+    completableStagesCount > 0
+      ? Math.round((completedStagesCount / completableStagesCount) * 100)
+      : 0;
 
   const backendCurrentStageId = progressResp?.currentStage?._id || null;
   const backendCurrentStageIndex = backendCurrentStageId
     ? activeStages.findIndex((stage) => stage._id === backendCurrentStageId)
     : -1;
+  const hasUsableBackendCurrent =
+    backendCurrentStageIndex >= 0 &&
+    effectiveStageProgresses[backendCurrentStageIndex] !== "NO_TASKS";
 
-  const firstInProgressIndex = activeStages.findIndex(
-    (stage) => stage.progress === "IN_PROGRESS"
+  const firstInProgressIndex = effectiveStageProgresses.findIndex(
+    (progress) => progress === "IN_PROGRESS"
   );
-  const firstTodoIndex = activeStages.findIndex(
-    (stage) => stage.progress === "TODO"
+  const firstTodoIndex = effectiveStageProgresses.findIndex(
+    (progress) => progress === "TODO"
   );
-  const firstIncompleteIndex = stageCompletionFlags.findIndex((done) => !done);
+  const firstIncompleteWithTasksIndex = activeStages.findIndex(
+    (stage, idx) =>
+      getActiveStageTasks(stage).length > 0 && !stageCompletionFlags[idx]
+  );
 
   const currentStageIndex =
     totalStages === 0
       ? -1
-      : backendCurrentStageIndex >= 0
+      : hasUsableBackendCurrent
       ? backendCurrentStageIndex
       : firstInProgressIndex >= 0
       ? firstInProgressIndex
       : firstTodoIndex >= 0
       ? firstTodoIndex
-      : firstIncompleteIndex >= 0
-      ? firstIncompleteIndex
+      : firstIncompleteWithTasksIndex >= 0
+      ? firstIncompleteWithTasksIndex
+      : backendCurrentStageIndex >= 0
+      ? backendCurrentStageIndex
       : totalStages - 1;
 
   const stages: StageItem[] = activeStages.map((stage, idx) => {
+    const effectiveProgress = effectiveStageProgresses[idx];
+    const activeTasks = getActiveStageTasks(stage);
     let status: StageItem["status"];
-    if (stage.progress === "COMPLETED" || (!stage.progress && stageCompletionFlags[idx])) {
+    if (effectiveProgress === "COMPLETED") {
       status = "completed";
-    } else if (stage.progress === "LOCKED") {
+    } else if (effectiveProgress === "LOCKED") {
       status = "locked";
-    } else if (stage.progress === "IN_PROGRESS" || idx === currentStageIndex) {
+    } else if (effectiveProgress === "NO_TASKS") {
+      status = "no_tasks";
+    } else if (effectiveProgress === "IN_PROGRESS" || idx === currentStageIndex) {
       status = "current";
     } else {
       status = "upcoming";
@@ -127,6 +236,7 @@ export const deriveExperienceProgress = (
       name: `Stage ${idx + 1}: ${stage.title}`,
       status,
       progress: stage.progress,
+      taskCount: activeTasks.length,
     };
   });
 
@@ -142,9 +252,7 @@ export const deriveExperienceProgress = (
       }
     : null;
 
-  const currentStageTasks = Array.isArray(currentStage?.tasks)
-    ? currentStage.tasks.filter((task) => !task.isDeleted && !task.deleted)
-    : [];
+  const currentStageTasks = getActiveStageTasks(currentStage);
   const activeTask =
     currentStageTasks.find((task) => !isTaskCompleted(task)) ||
     currentStageTasks[0] ||
@@ -173,15 +281,19 @@ export const deriveExperienceProgress = (
     : null;
 
   const currentTaskId = activeTask?._id || activeTask?.id || null;
-  const hasLockedStages = activeStages.some(
-    (stage) => stage.progress === "LOCKED"
+  const hasLockedStages = effectiveStageProgresses.some(
+    (progress) => progress === "LOCKED"
   );
   const firstStage = activeStages[0] || null;
   const isEarlyPaymentEligible = Boolean(
-    hasLockedStages && firstStage && firstStage.progress !== "COMPLETED"
+    hasLockedStages &&
+      firstStage &&
+      effectiveStageProgresses[0] !== "COMPLETED"
   );
   const isAllCompleted =
-    totalStages > 0 && completedStagesCount >= totalStages;
+    stagesWithTasksCount > 0 &&
+    completableStagesCount > 0 &&
+    completedStagesCount >= completableStagesCount;
   const currentStageLocked = currentStage?.progress === "LOCKED";
 
   return {
@@ -696,6 +808,180 @@ export const useSingleTask = (taskId?: string | null) => {
   });
 };
 
+export const resolveTaskStageId = (
+  task?: IWorkExperienceTask | null,
+  progressData?: IWorkExperienceProgressResponse | null,
+  taskId?: string
+): string => {
+  if (typeof task?.stage === "string" && task.stage) {
+    return task.stage;
+  }
+  if (task?.stage && typeof task.stage === "object" && task.stage._id) {
+    return task.stage._id;
+  }
+  const targetTaskId = taskId || task?._id || task?.id;
+  if (targetTaskId && progressData?.workExperience?.stages) {
+    for (const stage of progressData.workExperience.stages) {
+      if (
+        (stage.tasks ?? []).some(
+          (item) => (item._id || item.id) === targetTaskId
+        )
+      ) {
+        return stage._id;
+      }
+    }
+  }
+  return "";
+};
+
+export const useResolvedTalentId = (): {
+  talentId: string;
+  isUserLoading: boolean;
+} => {
+  const userState = useAtomValue(userAtom);
+  let talentId = userState?.data?._id || "";
+  if (!talentId && typeof window !== "undefined") {
+    const storedId = StorageClass.getValue(STORAGE_KEYS.USERID, {
+      isJSON: false,
+    });
+    if (typeof storedId === "string" && storedId.trim()) {
+      talentId = storedId.trim();
+    } else {
+      const storedDetails = StorageClass.getValue<{ _id?: string }>(
+        STORAGE_KEYS.USER_DETAILS,
+        { isJSON: true }
+      );
+      if (typeof storedDetails?._id === "string" && storedDetails._id.trim()) {
+        talentId = storedDetails._id.trim();
+      }
+    }
+  }
+  return {
+    talentId,
+    isUserLoading: Boolean(userState?.isLoading && !talentId),
+  };
+};
+
+const getSubmissionTaskId = (sub: IWorkExperienceTaskSubmission): string => {
+  if (typeof sub.task === "string") return sub.task;
+  return sub.task?._id || "";
+};
+
+const getSubmissionStageId = (sub: IWorkExperienceTaskSubmission): string => {
+  if (sub.task && typeof sub.task === "object") {
+    return sub.task.stage || "";
+  }
+  return "";
+};
+
+const getSubmissionTalentId = (sub: IWorkExperienceTaskSubmission): string => {
+  if (typeof sub.talent === "string") return sub.talent;
+  return sub.talent?._id || "";
+};
+
+const sortSubmissionsNewestFirst = (
+  list: IWorkExperienceTaskSubmission[]
+): IWorkExperienceTaskSubmission[] =>
+  [...list].sort((a, b) => {
+    const timeA = new Date(a.updatedAt || a.createdAt || 0).getTime();
+    const timeB = new Date(b.updatedAt || b.createdAt || 0).getTime();
+    return timeB - timeA;
+  });
+
+export interface UseExperienceSubmissionsParams {
+  workExperienceId?: string;
+  stageId?: string;
+  taskId?: string;
+  talentId?: string;
+  enabled?: boolean;
+}
+
+type ExperienceSubmissionsApiResponse =
+  | IExperienceSubmissionsResponse
+  | { data?: IExperienceSubmissionsResponse | IWorkExperienceTaskSubmission[] }
+  | IWorkExperienceTaskSubmission[];
+
+export const useExperienceSubmissions = ({
+  workExperienceId,
+  stageId,
+  taskId,
+  talentId,
+  enabled = true,
+}: UseExperienceSubmissionsParams) => {
+  return useQuery({
+    queryKey: [
+      "experience-submissions",
+      workExperienceId || "",
+      stageId || "",
+      taskId || "",
+      talentId || "",
+    ],
+    queryFn: async (): Promise<IExperienceSubmissionsResponse> => {
+      if (!workExperienceId) {
+        return { workExperienceId: "", submissions: [] };
+      }
+
+      const queryParams: Record<string, string> = {};
+      if (stageId) queryParams.stageId = stageId;
+      if (taskId) queryParams.taskId = taskId;
+      if (talentId) queryParams.talentId = talentId;
+
+      const response = await httpService.get<ExperienceSubmissionsApiResponse>(
+        `/work-experience/admin/experiences/${workExperienceId}/submissions`,
+        { params: queryParams }
+      );
+
+      const payload = response.data;
+      let resolvedWorkExpId = workExperienceId;
+      let rawSubmissions: IWorkExperienceTaskSubmission[] = [];
+
+      if (Array.isArray(payload)) {
+        rawSubmissions = payload;
+      } else if (payload && typeof payload === "object") {
+        const inner =
+          "data" in payload && payload.data !== undefined
+            ? payload.data
+            : payload;
+
+        if (Array.isArray(inner)) {
+          rawSubmissions = inner;
+        } else if (inner && typeof inner === "object") {
+          const typedInner = inner as IExperienceSubmissionsResponse;
+          if (typedInner.workExperienceId) {
+            resolvedWorkExpId = typedInner.workExperienceId;
+          }
+          rawSubmissions = Array.isArray(typedInner.submissions)
+            ? typedInner.submissions
+            : [];
+        }
+      }
+
+      const matched = rawSubmissions.filter((sub) => {
+        if (!sub || typeof sub !== "object") return false;
+        if (taskId) {
+          const subTaskId = getSubmissionTaskId(sub);
+          if (!subTaskId || subTaskId !== taskId) return false;
+        }
+        if (stageId) {
+          const subStageId = getSubmissionStageId(sub);
+          if (subStageId && subStageId !== stageId) return false;
+        }
+        if (talentId) {
+          const subTalentId = getSubmissionTalentId(sub);
+          if (!subTalentId || subTalentId !== talentId) return false;
+        }
+        return true;
+      });
+
+      return {
+        workExperienceId: resolvedWorkExpId,
+        submissions: sortSubmissionsNewestFirst(matched),
+      };
+    },
+    enabled: Boolean(enabled && workExperienceId && talentId),
+  });
+};
+
 export const useSubmitTaskSubmission = () => {
   const queryClient = useQueryClient();
 
@@ -717,6 +1003,7 @@ export const useSubmitTaskSubmission = () => {
       queryClient.invalidateQueries({ queryKey: ["single-task", variables.taskId] });
       queryClient.invalidateQueries({ queryKey: ["stage-tasks"] });
       queryClient.invalidateQueries({ queryKey: ["work-experience-progress"] });
+      queryClient.invalidateQueries({ queryKey: ["experience-submissions"] });
     },
   });
 };
@@ -743,6 +1030,7 @@ export const useResubmitTaskSubmission = () => {
       queryClient.invalidateQueries({ queryKey: ["single-task"] });
       queryClient.invalidateQueries({ queryKey: ["stage-tasks"] });
       queryClient.invalidateQueries({ queryKey: ["work-experience-progress"] });
+      queryClient.invalidateQueries({ queryKey: ["experience-submissions"] });
     },
   });
 };

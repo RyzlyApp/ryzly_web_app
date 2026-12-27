@@ -46,7 +46,7 @@ function ProgramCard({
   isUserExperience?: boolean;
 }) {
   const { data: signedCoverUrl } = useSignedUrl(program.coverImage);
-  const imageSrc = signedCoverUrl || program.image;
+  const imageSrc = signedCoverUrl!;
 
   const isJoined = Boolean(isUserExperience);
   const expId = program.id || program._id || "";

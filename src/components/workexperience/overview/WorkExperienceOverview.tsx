@@ -99,12 +99,12 @@ export default function WorkExperienceOverview({
       {/* 2-Column Responsive Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
         {/* ================= CARD 1: Your Progress ================= */}
-        <div className="bg-white rounded-3xl border border-gray-100 p-6 flex flex-col shadow-xs min-h-[260px]">
+        <div className="bg-white rounded-3xl border border-gray-100 p-5 sm:p-6 flex flex-col shadow-xs min-h-[260px] min-w-0 overflow-hidden">
           <h3 className="text-base font-semibold text-[#1D1348] mb-4">Your Progress</h3>
 
-          <div className="flex flex-col sm:flex-row items-center gap-6 my-auto py-2">
+          <div className="flex flex-col sm:flex-row md:flex-col xl:flex-row items-center gap-5 sm:gap-6 my-auto py-2 w-full min-w-0">
             {/* Circular Gauge */}
-            <div className="relative w-32 h-32 flex items-center justify-center shrink-0">
+            <div className="relative w-28 h-28 sm:w-32 sm:h-32 flex items-center justify-center shrink-0">
               <svg className="w-full h-full -rotate-90" viewBox="0 0 100 100">
                 <circle
                   cx="50"
@@ -137,31 +137,35 @@ export default function WorkExperienceOverview({
             </div>
 
             {/* Stage Checklist */}
-            <div className="flex flex-col gap-2.5 w-full">
+            <div className="flex flex-col gap-2 w-full flex-1 min-w-0">
               {displayStages.map((stage) => {
                 const isCompleted = stage.status === "completed";
                 const isCurrent = stage.status === "current";
                 const isLocked = stage.status === "locked";
+                const isNoTasks = stage.status === "no_tasks";
 
                 const content = (
                   <>
-                    {isCompleted ? (
-                      <RiCheckboxCircleFill size={18} className="text-[#10B981] shrink-0" />
-                    ) : isCurrent ? (
-                      <RiRecordCircleFill size={18} className="text-[#4F46E5] shrink-0" />
-                    ) : isLocked ? (
-                      <RiLock2Line size={17} className="text-[#64748B] shrink-0" />
-                    ) : (
-                      <RiRadioButtonLine size={18} className="text-gray-300 shrink-0" />
-                    )}
+                    <span className="shrink-0 mt-0.5 sm:mt-0 flex items-center">
+                      {isCompleted ? (
+                        <RiCheckboxCircleFill size={18} className="text-[#10B981]" />
+                      ) : isCurrent ? (
+                        <RiRecordCircleFill size={18} className="text-[#4F46E5]" />
+                      ) : isLocked ? (
+                        <RiLock2Line size={17} className="text-[#64748B]" />
+                      ) : (
+                        <RiRadioButtonLine size={18} className="text-gray-300" />
+                      )}
+                    </span>
 
                     <span
-                      className={`truncate ${
+                      title={stage.name}
+                      className={`flex-1 min-w-0 break-words leading-snug line-clamp-2 ${
                         isCompleted
                           ? "text-[#1C1C1E] font-medium"
                           : isCurrent
                           ? "text-[#1C1C1E] font-semibold"
-                          : isLocked
+                          : isLocked || isNoTasks
                           ? "text-[#64748B]"
                           : "text-[#3A3A3C]"
                       }`}
@@ -170,15 +174,21 @@ export default function WorkExperienceOverview({
                     </span>
 
                     {isCurrent && (
-                      <span className="px-2.5 py-0.5 rounded-xl text-[11px] font-medium bg-[#F2F4FF] text-[#5160E7] shrink-0 ml-auto sm:ml-2">
+                      <span className="px-2.5 py-0.5 rounded-xl text-[11px] font-medium bg-[#F2F4FF] text-[#5160E7] shrink-0 ml-auto whitespace-nowrap">
                         Current
                       </span>
                     )}
 
                     {isLocked && (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-xl text-[11px] font-medium bg-gray-100 text-[#64748B] shrink-0 ml-auto sm:ml-2">
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-xl text-[11px] font-medium bg-gray-100 text-[#64748B] shrink-0 ml-auto whitespace-nowrap">
                         <RiLock2Line size={11} />
                         <span>Locked</span>
+                      </span>
+                    )}
+
+                    {isNoTasks && (
+                      <span className="px-2.5 py-0.5 rounded-xl text-[11px] font-medium bg-gray-100 text-[#64748B] shrink-0 ml-auto whitespace-nowrap">
+                        No tasks
                       </span>
                     )}
                   </>
@@ -190,7 +200,7 @@ export default function WorkExperienceOverview({
                       key={stage.stageId || stage.id}
                       type="button"
                       onClick={() => onLockedStageClick(stage)}
-                      className="flex items-center gap-2.5 text-xs sm:text-sm text-left hover:bg-[#F2F4FF]/50 rounded-lg px-1.5 py-1 -mx-1.5 transition-colors cursor-pointer"
+                      className="w-full min-w-0 flex items-start sm:items-center gap-2.5 text-xs sm:text-sm text-left hover:bg-[#F2F4FF]/50 rounded-lg px-2 py-1.5 transition-colors cursor-pointer"
                     >
                       {content}
                     </button>
@@ -200,7 +210,7 @@ export default function WorkExperienceOverview({
                 return (
                   <div
                     key={stage.stageId || stage.id}
-                    className="flex items-center gap-2.5 text-xs sm:text-sm"
+                    className="w-full min-w-0 flex items-start sm:items-center gap-2.5 text-xs sm:text-sm px-2 py-1"
                   >
                     {content}
                   </div>
