@@ -12,7 +12,7 @@ import {
 } from "@/components/workexperience";
 import {
   useWorkExperienceProgress,
-  usePublishedWorkExperience,
+  useJoinedWorkExperiences,
   deriveExperienceProgress,
   formatExperiencePrice,
 } from "@/hook/useWorkExperience";
@@ -34,7 +34,8 @@ export default function WorkExperienceDetailLayout({
   const [dismissedEarlyPayId, setDismissedEarlyPayId] = useState<string | null>(null);
 
   const { data: progressData } = useWorkExperienceProgress(workexperienceId);
-  const { data: publishedExperiences } = usePublishedWorkExperience();
+  const { data: joinedExperiences = [], isLoading: isJoinedLoading } =
+    useJoinedWorkExperiences();
   const experience = progressData?.workExperience ?? null;
 
   const progress = useMemo(
@@ -51,13 +52,19 @@ export default function WorkExperienceDetailLayout({
   const isActive = experience ? experience.status === "published" : false;
   const accessFeeText = formatExperiencePrice(experience?.pricing);
 
-  const switchableExperiences: EnrolledExperience[] | undefined = useMemo(() => {
-    if (!publishedExperiences || publishedExperiences.length === 0) {
-      return undefined;
-    }
-    return publishedExperiences.map((exp) => {
-      const expProgress = deriveExperienceProgress(exp);
-      return {
+  const switchableExperiences: EnrolledExperience[] = useMemo(() => {
+    const seen = new Set<string>();
+    const list: EnrolledExperience[] = [];
+
+    for (const item of joinedExperiences) {
+      const exp = item.workExperienceId;
+      if (!exp?._id || seen.has(exp._id)) continue;
+      seen.add(exp._id);
+
+      const isCurrent = exp._id === workexperienceId;
+      const expProgress = isCurrent ? progress : deriveExperienceProgress(exp);
+
+      list.push({
         id: exp._id,
         title: exp.type?.name
           ? `${exp.type.name} Work Experience`
@@ -67,10 +74,12 @@ export default function WorkExperienceDetailLayout({
         stageNumber: expProgress.completedStagesCount,
         totalStages: expProgress.totalStages,
         progressPercentage: expProgress.progressPercentage,
-        isCurrent: exp._id === workexperienceId,
-      };
-    });
-  }, [publishedExperiences, workexperienceId]);
+        isCurrent,
+      });
+    }
+
+    return list;
+  }, [joinedExperiences, workexperienceId, progress]);
 
   // Check if we are inside a specific task route e.g. /work/[workId] or standalone submit / detail sub-pages
   const isTaskView =
@@ -117,6 +126,7 @@ export default function WorkExperienceDetailLayout({
         onOpenChange={setIsSwitchModalOpen}
         currentExperienceId={workexperienceId}
         experiences={switchableExperiences}
+        isLoading={isJoinedLoading}
       />
 
       {/* Change Industry Modal with Nested Payment Step */}

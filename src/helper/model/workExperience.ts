@@ -27,8 +27,10 @@ export interface IGradingHistoryEntry {
 export interface IWorkExperienceTaskSubmission {
   _id?: string;
   id?: string;
-  task?: string | { _id?: string };
-  talent?: string | { _id?: string; firstName?: string; lastName?: string };
+  task?: string | { _id?: string; stage?: string };
+  talent?:
+    | string
+    | { _id?: string; email?: string; firstName?: string; lastName?: string };
   description?: string;
   file?: string;
   link?: string;
@@ -58,6 +60,11 @@ export interface ITaskSubmissionPayload {
   description: string;
   file: string;
   link: string;
+}
+
+export interface IExperienceSubmissionsResponse {
+  workExperienceId: string;
+  submissions: IWorkExperienceTaskSubmission[];
 }
 
 export interface IWorkExperienceTask {

@@ -11,10 +11,8 @@ import React, {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import moment from "moment";
-import { useAtomValue } from "jotai";
 import { Button, Skeleton } from "@heroui/react";
 import { addToast } from "@heroui/toast";
-import { userAtom } from "@/helper/atom/user";
 import type { IWorkExperienceTaskSubmission } from "@/helper/model/workExperience";
 import {
   RiUploadCloud2Line,
@@ -38,6 +36,9 @@ import { TaskSubmittedModal } from "../modals";
 import {
   useSingleTask,
   useWorkExperienceProgress,
+  useExperienceSubmissions,
+  resolveTaskStageId,
+  useResolvedTalentId,
   useSubmitTaskSubmission,
   useResubmitTaskSubmission,
   uploadTaskSubmissionFile,
@@ -90,8 +91,7 @@ export default function WorkTaskSubmission({
 }: WorkTaskSubmissionProps) {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const userState = useAtomValue(userAtom);
-  const currentUserId = userState?.data?._id || "";
+  const { talentId: currentUserId, isUserLoading } = useResolvedTalentId();
 
   const { data: task, isLoading: isTaskLoading } = useSingleTask(workId);
   const { data: progressData, isLoading: isProgressLoading } =
@@ -99,56 +99,55 @@ export default function WorkTaskSubmission({
   const submitMutation = useSubmitTaskSubmission();
   const resubmitMutation = useResubmitTaskSubmission();
 
-  const progressTask = useMemo(() => {
-    const stages = progressData?.workExperience?.stages ?? [];
-    for (const stage of stages) {
-      const found = (stage.tasks ?? []).find(
-        (t) => (t._id || t.id) === workId
-      );
-      if (found) return found;
-    }
-    return null;
-  }, [progressData, workId]);
+  const stageId = useMemo(
+    () => resolveTaskStageId(task, progressData, workId),
+    [task, progressData, workId]
+  );
+  const isStageReady = Boolean(stageId) || (!isTaskLoading && !isProgressLoading);
+
+  const {
+    data: submissionsData,
+    isLoading: isSubmissionsLoading,
+  } = useExperienceSubmissions({
+    workExperienceId: workexperienceId,
+    stageId: stageId || undefined,
+    taskId: workId,
+    talentId: currentUserId,
+    enabled: Boolean(workexperienceId && workId && currentUserId && isStageReady),
+  });
 
   const latestSubmission = useMemo<IWorkExperienceTaskSubmission | null>(() => {
-    // 1. Always prefer the logged-in user's populated latestSubmission from /progress
-    if (
-      progressTask?.latestSubmission &&
-      typeof progressTask.latestSubmission === "object"
-    ) {
-      return progressTask.latestSubmission;
+    // Strictly use /work-experience/admin/experiences/{id}/submissions filtered by talentId + taskId.
+    // Never fall back to admin task.submissions (which contains other talents' submissions).
+    if (!submissionsData || submissionsData.submissions.length === 0) {
+      return null;
     }
-
-    // 2. Fallback to populated objects in task.submissions (ignore raw ObjectId strings)
-    const rawSubs = task?.submissions;
-    if (!Array.isArray(rawSubs) || rawSubs.length === 0) return null;
-
-    const objectSubs = rawSubs.filter(
-      (item): item is IWorkExperienceTaskSubmission =>
-        typeof item === "object" && item !== null
-    );
-    if (objectSubs.length === 0) return null;
-
-    if (currentUserId) {
-      const ownSubs = objectSubs.filter((sub) => {
-        const talentId =
-          typeof sub.talent === "string"
-            ? sub.talent
-            : sub.talent?._id || "";
-        return talentId === currentUserId;
-      });
-      if (ownSubs.length > 0) return ownSubs[ownSubs.length - 1];
+    if (submissionId) {
+      const matchedByParam = submissionsData.submissions.find(
+        (sub) => (sub._id || sub.id) === submissionId
+      );
+      if (matchedByParam) return matchedByParam;
     }
+    return submissionsData.submissions[0] ?? null;
+  }, [submissionsData, submissionId]);
 
-    return objectSubs[objectSubs.length - 1];
-  }, [progressTask, task, currentUserId]);
+  const latestHistoryEntry = useMemo(() => {
+    const history = latestSubmission?.gradingHistory;
+    if (!Array.isArray(history) || history.length === 0) return null;
+    return history[history.length - 1];
+  }, [latestSubmission]);
 
-  const gradeStatus = progressTask?.gradeStatus || task?.gradeStatus;
-  const isNeedsImprovement =
-    gradeStatus === "NEEDS_IMPROVEMENT" || latestSubmission?.passed === false;
-  const isPassedTask =
-    !isNeedsImprovement &&
-    (gradeStatus === "PASSED" || latestSubmission?.passed === true);
+  const resolvedPassed =
+    typeof latestSubmission?.passed === "boolean"
+      ? latestSubmission.passed
+      : latestHistoryEntry?.passed;
+
+  const isNeedsImprovement = Boolean(
+    latestSubmission && resolvedPassed === false
+  );
+  const isPassedTask = Boolean(
+    latestSubmission && !isNeedsImprovement && resolvedPassed === true
+  );
 
   const resolvedSubmissionId =
     submissionId || latestSubmission?._id || latestSubmission?.id || "";
@@ -186,23 +185,27 @@ export default function WorkTaskSubmission({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const draftStorageKey = `ryzly_task_draft_${workId}`;
+  const draftStorageKey = `ryzly_task_draft_${currentUserId || "anon"}_${workId}`;
 
-  // Hydrate initial values from latest server submission (including /progress) or saved local draft
+  // Hydrate initial values from this talent's submission or their own saved local draft
   useEffect(() => {
-    const submissionId = latestSubmission?._id || latestSubmission?.id;
-    const targetServerKey = `${workId}:server:${submissionId || "latest"}`;
-    const targetDraftKey = `${workId}:draft`;
+    const activeSubmissionId = latestSubmission?._id || latestSubmission?.id;
+    const targetServerKey = `${currentUserId}:${workId}:server:${
+      activeSubmissionId || "latest"
+    }`;
+    const targetDraftKey = `${currentUserId}:${workId}:draft`;
 
-    if (latestSubmission && hydratedKey !== targetServerKey) {
-      setDescription(latestSubmission.description || "");
-      setLink(latestSubmission.link || "");
-      setExistingFileKey(latestSubmission.file || "");
-      setHydratedKey(targetServerKey);
+    if (latestSubmission) {
+      if (hydratedKey !== targetServerKey) {
+        setDescription(latestSubmission.description || "");
+        setLink(latestSubmission.link || "");
+        setExistingFileKey(latestSubmission.file || "");
+        setHydratedKey(targetServerKey);
+      }
       return;
     }
 
-    if (hydratedKey && hydratedKey.startsWith(`${workId}:`)) return;
+    if (hydratedKey === targetDraftKey) return;
 
     setDescription("");
     setLink("");
@@ -210,7 +213,7 @@ export default function WorkTaskSubmission({
     setSelectedFile(null);
     setIsEditingSubmission(false);
 
-    if (typeof window !== "undefined") {
+    if (typeof window !== "undefined" && currentUserId) {
       try {
         const raw = localStorage.getItem(draftStorageKey);
         if (raw) {
@@ -226,7 +229,7 @@ export default function WorkTaskSubmission({
       }
     }
     setHydratedKey(targetDraftKey);
-  }, [workId, latestSubmission, draftStorageKey, hydratedKey]);
+  }, [currentUserId, workId, latestSubmission, draftStorageKey, hydratedKey]);
 
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
@@ -399,8 +402,15 @@ export default function WorkTaskSubmission({
     ? existingFileKey.split("/").pop() || existingFileKey
     : "";
 
+  const waitingForSubmissions = Boolean(
+    currentUserId && (!isStageReady || isSubmissionsLoading)
+  );
   const isInitialLoading =
-    !latestSubmission && (isTaskLoading || isProgressLoading);
+    !latestSubmission &&
+    (isUserLoading ||
+      waitingForSubmissions ||
+      isTaskLoading ||
+      isProgressLoading);
 
   if (isInitialLoading) {
     return (

@@ -39,8 +39,9 @@ export interface StageItem {
   id: number;
   stageId?: string;
   name: string;
-  status: "completed" | "current" | "upcoming" | "locked";
+  status: "completed" | "current" | "upcoming" | "locked" | "no_tasks";
   progress?: StageProgress;
+  taskCount?: number;
 }
 
 export interface CurrentTask {

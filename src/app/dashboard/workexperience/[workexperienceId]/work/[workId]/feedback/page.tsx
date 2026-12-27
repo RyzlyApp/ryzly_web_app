@@ -6,8 +6,14 @@ import { WorkTaskFeedback } from "@/components/workexperience";
 import {
   useSingleTask,
   useWorkExperienceProgress,
+  useExperienceSubmissions,
+  resolveTaskStageId,
+  useResolvedTalentId,
 } from "@/hook/useWorkExperience";
-import type { IWorkExperienceTaskSubmission } from "@/helper/model/workExperience";
+import type {
+  IWorkExperienceTaskSubmission,
+  TaskStatus,
+} from "@/helper/model/workExperience";
 
 export default function WorkTaskFeedbackPage() {
   const params = useParams();
@@ -15,45 +21,35 @@ export default function WorkTaskFeedbackPage() {
     (params?.workexperienceId as string) || "product-design";
   const workId = (params?.workId as string) || "task-1";
 
+  const { talentId, isUserLoading } = useResolvedTalentId();
   const { data: task, isLoading: isTaskLoading } = useSingleTask(workId);
   const { data: progressData, isLoading: isProgressLoading } =
     useWorkExperienceProgress(workexperienceId);
 
-  const progressTask = useMemo(() => {
-    const stages = progressData?.workExperience?.stages ?? [];
-    for (const stage of stages) {
-      const found = (stage.tasks ?? []).find(
-        (t) => (t._id || t.id) === workId
-      );
-      if (found) return found;
-    }
-    return null;
-  }, [progressData, workId]);
+  const stageId = useMemo(
+    () => resolveTaskStageId(task, progressData, workId),
+    [task, progressData, workId]
+  );
+  const isStageReady = Boolean(stageId) || (!isTaskLoading && !isProgressLoading);
 
+  const {
+    data: submissionsData,
+    isLoading: isSubmissionsLoading,
+  } = useExperienceSubmissions({
+    workExperienceId: workexperienceId,
+    stageId: stageId || undefined,
+    taskId: workId,
+    talentId,
+    enabled: Boolean(workexperienceId && workId && talentId && isStageReady),
+  });
+
+  // Strictly use this talent's submissions for this task; empty means no submission yet
   const latestSubmission = useMemo<IWorkExperienceTaskSubmission | null>(() => {
-    if (
-      progressTask?.latestSubmission &&
-      typeof progressTask.latestSubmission === "object"
-    ) {
-      return progressTask.latestSubmission;
+    if (!submissionsData || submissionsData.submissions.length === 0) {
+      return null;
     }
-    const rawSubs = task?.submissions;
-    if (!Array.isArray(rawSubs) || rawSubs.length === 0) return null;
-
-    const objectSubs = rawSubs.filter(
-      (item): item is IWorkExperienceTaskSubmission =>
-        typeof item === "object" && item !== null
-    );
-    if (objectSubs.length > 0) {
-      return objectSubs[objectSubs.length - 1];
-    }
-
-    const lastEntry = rawSubs[rawSubs.length - 1];
-    if (typeof lastEntry === "string" && lastEntry) {
-      return { _id: lastEntry };
-    }
-    return null;
-  }, [progressTask, task]);
+    return submissionsData.submissions[0] ?? null;
+  }, [submissionsData]);
 
   const gradingHistory = useMemo(
     () =>
@@ -68,11 +64,35 @@ export default function WorkTaskFeedbackPage() {
       ? gradingHistory[gradingHistory.length - 1]
       : null;
 
-  const feedbackText =
-    latestSubmission?.feedback ||
-    latestGradeEntry?.feedback ||
-    latestSubmission?.reviewerComment ||
-    null;
+  const feedbackText = latestSubmission
+    ? latestSubmission.feedback ||
+      latestGradeEntry?.feedback ||
+      latestSubmission.reviewerComment ||
+      null
+    : null;
+
+  const resolvedPassed = latestSubmission
+    ? typeof latestSubmission.passed === "boolean"
+      ? latestSubmission.passed
+      : latestGradeEntry?.passed
+    : undefined;
+
+  const resolvedGradeStatus: TaskStatus | undefined = !latestSubmission
+    ? undefined
+    : resolvedPassed === true
+    ? "PASSED"
+    : resolvedPassed === false
+    ? "NEEDS_IMPROVEMENT"
+    : "PENDING";
+
+  const waitingForSubmissions = Boolean(
+    talentId && (!isStageReady || isSubmissionsLoading)
+  );
+  const isPageLoading =
+    !latestSubmission &&
+    (isUserLoading ||
+      waitingForSubmissions ||
+      (isTaskLoading && isProgressLoading));
 
   return (
     <WorkTaskFeedback
@@ -80,10 +100,10 @@ export default function WorkTaskFeedbackPage() {
       workId={workId}
       submission={latestSubmission}
       feedback={feedbackText}
-      gradeStatus={progressTask?.gradeStatus || task?.gradeStatus}
-      passed={latestSubmission?.passed ?? latestGradeEntry?.passed}
+      gradeStatus={resolvedGradeStatus}
+      passed={resolvedPassed}
       gradingHistory={gradingHistory}
-      isLoading={isTaskLoading && isProgressLoading}
+      isLoading={isPageLoading}
     />
   );
 }

@@ -184,6 +184,7 @@ export default function JoinWorkExpModal({
       if (isAlreadyPart) {
         recordEnrolledTrack(resolvedWorkExpId, track.id);
         queryClient.invalidateQueries({ queryKey: ["joined-work-experience"] });
+        queryClient.invalidateQueries({ queryKey: ["work-experience-progress"] });
         addToast({
           title: "Already Enrolled",
           description: "You are already part of this work experience. Redirecting to your workspace...",
@@ -206,6 +207,7 @@ export default function JoinWorkExpModal({
       dispatch({ type: "fetch" });
       recordEnrolledTrack(track.id, resolvedWorkExpId);
       queryClient.invalidateQueries({ queryKey: ["joined-work-experience"] });
+      queryClient.invalidateQueries({ queryKey: ["work-experience-progress"] });
 
       addToast({
         title: "Joined Program!",
@@ -472,7 +474,7 @@ export default function JoinWorkExpModal({
                 </div>
 
                 {/* Account Switcher Bar */}
-                <div className="flex items-center justify-between text-xs text-[#475467] mb-4 bg-gray-50 px-3 py-2 rounded-xl border border-gray-200">
+                {/* <div className="flex items-center justify-between text-xs text-[#475467] mb-4 bg-gray-50 px-3 py-2 rounded-xl border border-gray-200">
                   <span className="truncate">
                     Logged in as{" "}
                     <strong className="text-[#101828]">
@@ -492,7 +494,7 @@ export default function JoinWorkExpModal({
                   >
                     Switch account
                   </button>
-                </div>
+                </div> */}
 
                 {/* Form */}
                 <FormikProvider value={formikAfter}>
